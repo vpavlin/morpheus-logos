@@ -29,6 +29,10 @@ public:
     std::string bridgeKey();
     // The Delivery node's addresses (for a private network's static peers)
     std::string nodeInfo();
+    // Provider: the exact text to sign with the provider's key for a certificate valid that many days
+    std::string certMessage(std::string days);
+    // Provider: store and announce a signed certificate {provider, bridgeKey, expires, sig}
+    std::string setCert(std::string certJson);
 
 protected:
     void onContextReady() override;
@@ -47,4 +51,8 @@ private:
     void stopAll(bool keepTransport);
     void loadConfig();
     void loadKey();
+    void joinTopics();
+    void applyCert();
+    void onMetrics(const std::string& v);
+    bool meshOk() const;
 };

@@ -3,5 +3,5 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=${TMPDIR:-/tmp}/mlb-tunnel-test
-c++ -std=c++17 -O1 -g -Wall -Wextra -o "$out" "$here/tunnel_test.cpp" -lcrypto
+c++ -std=c++17 -O1 -g -Wall -Wextra -Wno-deprecated-declarations -o "$out" "$here/tunnel_test.cpp" -lcrypto
 "$out"

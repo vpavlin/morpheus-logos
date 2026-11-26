@@ -1,3 +1,4 @@
-{"bridgeKey": "d63f8ece03c1f8426fb3b37389d61d0fcbd7d55d0cfa2f527a1351262c402464", "ok": true}
-provider node 16Uiu2HAmBLB6LM3Ci1Bh7AxY8C25QqX1isjCoVPhcZBEGZzRVGwT, bridge key d63f8ece03c1f8426fb3b37389d61d0fcbd7d55d0cfa2f527a1351262c402464
-{"bridgeKey": "b0e1cd497cdcab830947057f938246cc4ce8757b465eea48397dea76c3aa7c11", "ok": true}
+{"bridgeKey": "57d2e7fcf1d51a7bdd33a9fd2671ea41632a958d36cdddd1dc90b7d2a545801a", "ok": true}
+{"ok": true}
+provider node 16Uiu2HAmEEEkc9itCWxFRFHnsy1X5NcQU39nNQWM2bdtMjuXe4vN, bridge key 57d2e7fcf1d51a7bdd33a9fd2671ea41632a958d36cdddd1dc90b7d2a545801a (consumer learns it from the signed announcement)
+{"bridgeKey": "4b86ceec5ca6453a2249af9f3f5b1b4df564370553a5ad1d7ed5b9343939c62f", "ok": true}

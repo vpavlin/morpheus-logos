@@ -3,6 +3,8 @@
 // The Logos module swaps the in-process network for Logos Delivery; nothing else changes.
 //
 //   mlb_pair --listen 3989 --pnode 127.0.0.1:3334 --provider 0x… [--latency 80] [--loss 0.05] [--batch 1000] [--shards 1]
+//            [--provider-key HEX]   sign a bridge certificate with this key (tests only!) and let the consumer
+//                                   learn the bridge key from the signed announcement instead of configuration
 // Prints a status line every 10 s and a summary of Delivery-equivalent messages on SIGINT/SIGTERM.
 #include "../src/mlb_bridge.hpp"
 #include <QCoreApplication>
@@ -22,7 +24,7 @@ int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     quint16 listen = 3989; QString pHost = "127.0.0.1"; quint16 pPort = 3334;
     std::string provider = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
-    int latency = 80, shards = 1; double loss = 0; int64_t batch = 1000;
+    int latency = 80, shards = 1; double loss = 0; int64_t batch = 1000; std::string providerKey;
     for (int i = 1; i + 1 < argc; i += 2) {
         std::string k = argv[i], v = argv[i + 1];
         if (k == "--listen") listen = (quint16)std::stoi(v);
@@ -32,6 +34,7 @@ int main(int argc, char** argv) {
         else if (k == "--loss") loss = std::stod(v);
         else if (k == "--batch") batch = std::stoll(v);
         else if (k == "--shards") shards = std::stoi(v);
+        else if (k == "--provider-key") providerKey = fromHex(v.rfind("0x", 0) == 0 ? v.substr(2) : v);
     }
     for (auto& ch : provider) ch = (char)tolower(ch);
 
@@ -59,7 +62,17 @@ int main(int argc, char** argv) {
     consPtr = cons.get(); provPtr = prov.get();
     prov->setProvider(bridgeKey.priv, provider, pHost, pPort);
     std::string err;
-    if (!cons->addRoute(provider, bridgeKey.pub, shards, listen, &err)) { std::fprintf(stderr, "listen %u: %s\n", listen, err.c_str()); return 1; }
+    if (!providerKey.empty()) {
+        if (eth::addressOfKey(providerKey) != provider) { std::fprintf(stderr, "--provider-key is not %s's key\n", provider.c_str()); return 1; }
+        const int64_t exp = QDateTime::currentSecsSinceEpoch() + 86400;
+        const std::string bk = toHex(bridgeKey.pub);
+        json cert = {{"provider", provider}, {"bridgeKey", bk}, {"expires", exp},
+                     {"sig", toHex(eth::sign(eth::personalHash(certMessage(provider, bk, exp)), providerKey))}};
+        const std::string why = prov->setCert(cert, shards);
+        if (!why.empty()) { std::fprintf(stderr, "certificate refused: %s\n", why.c_str()); return 1; }
+        std::fprintf(stderr, "announcing a signed bridge certificate; the consumer learns the key from it\n");
+    }
+    if (!cons->addRoute(provider, providerKey.empty() ? bridgeKey.pub : std::string(), shards, listen, &err)) { std::fprintf(stderr, "listen %u: %s\n", listen, err.c_str()); return 1; }
     std::fprintf(stderr, "mlb_pair: 127.0.0.1:%u ⇒ [c-bridge ⇄ %d ms, loss %.2f ⇄ p-bridge] ⇒ %s:%u  provider %s  bridge key %s\n",
                  listen, latency, loss, pHost.toStdString().c_str(), pPort, provider.c_str(), toHex(bridgeKey.pub).c_str());
 

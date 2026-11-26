@@ -71,6 +71,7 @@ struct Params {
     int64_t hiAfterMs = 2500;          // quiet that long after sending → announce our high-water mark once
     int64_t lingerMs = 30000;          // keep a closed connection around for retransmits
     int64_t openRetryMs = 3000;        // consumer: resend an unanswered open
+    int64_t maxOpenAgeMs = 120000;     // provider: refuse opens older (or newer) than this: replays, clock skew
     size_t chunk = 32 * 1024;          // max plaintext per data frame
     size_t maxMessage = 96 * 1024;     // Delivery caps at 150 KiB; the transport base64s our JSON again (×4/3)
     size_t keepSent = 512;             // frames kept per connection for retransmits
@@ -80,11 +81,11 @@ struct Params {
 struct Stats {
     uint64_t msgsOut = 0, msgsIn = 0, bytesOut = 0, bytesIn = 0;
     uint64_t framesOut = 0, framesIn = 0, retransmits = 0, nacksOut = 0, badFrames = 0, dupFrames = 0;
-    uint64_t connsOpened = 0, connsClosed = 0;
+    uint64_t connsOpened = 0, connsClosed = 0, staleOpens = 0;
     json toJson() const {
         return {{"msgsOut", msgsOut}, {"msgsIn", msgsIn}, {"bytesOut", bytesOut}, {"bytesIn", bytesIn}, {"framesOut", framesOut},
                 {"framesIn", framesIn}, {"retransmits", retransmits}, {"nacksOut", nacksOut}, {"badFrames", badFrames},
-                {"dupFrames", dupFrames}, {"connsOpened", connsOpened}, {"connsClosed", connsClosed}};
+                {"dupFrames", dupFrames}, {"connsOpened", connsOpened}, {"connsClosed", connsClosed}, {"staleOpens", staleOpens}};
     }
 };
 
@@ -106,6 +107,14 @@ public:
         m_staticPriv = priv; m_staticPub = x25519PublicOf(priv); m_provider = providerAddr;
     }
     std::string providerPub() const { return m_staticPub; }
+    // the topics we publish on: joined too, so our node is in their shard's relay mesh (on an autosharded network
+    // the request and reply topics can live on different shards; publishing outside the mesh is unreliable)
+    std::vector<std::string> sendTopics() const {
+        std::vector<std::string> t;
+        if (m_role == Role::Provider) for (int s = 0; s < m_p.shards; s++) t.push_back(resTopic(m_provider, s));
+        else for (auto& r : m_routes) t.push_back(reqTopic(r.provider));
+        return t;
+    }
     std::vector<std::string> listenTopics() const {
         std::vector<std::string> t;
         if (m_role == Role::Provider) t.push_back(reqTopic(m_provider));
@@ -114,12 +123,20 @@ public:
     }
 
     // ---- consumer ----
+    // bridgePub may be "" (learned later from a signed announcement): opens fail until setRouteKey
     int addRoute(const std::string& providerAddr, const std::string& bridgePub, int shards) {
         m_routes.push_back({providerAddr, bridgePub, shards < 1 ? 1 : shards});
         return (int)m_routes.size() - 1;
     }
+    void setRouteKey(int route, const std::string& bridgePub, int shards) {
+        auto& r = m_routes.at(route); r.bridgePub = bridgePub; r.shards = shards < 1 ? 1 : shards;
+    }
+    bool routeReady(int route) const { return m_routes.at(route).bridgePub.size() == 32; }
+    const std::string& routeProvider(int route) const { return m_routes.at(route).provider; }
+    size_t routeCount() const { return m_routes.size(); }
     std::string localOpen(int route, int64_t now) {      // consumer: a local client connected
         const auto& r = m_routes.at(route);
+        if (r.bridgePub.size() != 32) return {};
         Conn c; c.id = toHex(randomBytes(16)); c.route = route; c.provider = r.provider; c.shards = r.shards;
         KeyPair eph = x25519Generate();
         const std::string shared = x25519(eph.priv, r.bridgePub);
@@ -129,7 +146,11 @@ public:
         m_stats.connsOpened++;
         c.lastOpen = now;
         auto& ref = m_conns[c.id] = std::move(c);
-        queueSeq(ref, 'o', std::string(), now, toHex(eph.pub));
+        // the open carries its time (sealed): a provider refuses opens older than maxOpenAgeMs, so a recorded
+        // connection can't be replayed later, e.g. from a Store, after the provider restarted (ADR 0007)
+        std::string ts(8, '\0');
+        for (int i = 0; i < 8; i++) ts[7 - i] = (char)(((uint64_t)now >> (8 * i)) & 0xff);
+        queueSeq(ref, 'o', ts, now, toHex(eph.pub));
         return ref.id;
     }
 
@@ -161,6 +182,7 @@ public:
     }
 
     void tick(int64_t now) {
+        if (!m_canSend) return;
         // NACK old gaps; announce high-water marks after quiet; reap finished connections
         for (auto it = m_conns.begin(); it != m_conns.end();) {
             Conn& c = it->second;
@@ -182,7 +204,15 @@ public:
         flushIfDue(now);
     }
 
-    void flushAll(int64_t now) { flush(now); }
+    void flushAll(int64_t now) { if (m_canSend) flush(now); }
+    // The host closes the gate while its node can't publish (no relay mesh yet, or the mesh collapsed): frames
+    // queue up and the recovery timers wait instead of firing into a void. Opening it sends what queued.
+    void setCanSend(bool can, int64_t now) {
+        if (can == m_canSend) return;
+        m_canSend = can;
+        if (can) { for (auto& [id, c] : m_conns) { c.lastOpen = now; if (hasGap(c)) c.gapSince = now; } flush(now); }
+    }
+    bool canSend() const { return m_canSend; }
     const Stats& stats() const { return m_stats; }
     size_t connCount() const { return m_conns.size(); }
     json connsJson() const {
@@ -235,7 +265,7 @@ private:
         if (m_pending.empty()) m_pendingSince = now;
         m_pending.push_back({topic, f, firstData});
         m_pendingBytes += f["b"].get_ref<const std::string&>().size() + 80;
-        if (m_pendingBytes >= m_p.maxMessage) flush(now);
+        if (m_pendingBytes >= m_p.maxMessage && m_canSend) flush(now);
     }
     void flushIfDue(int64_t now) {
         if (m_pending.empty()) return;
@@ -285,7 +315,7 @@ private:
         json f = {{"c", c.id}, {"k", "n"}, {"s", ns}, {"b", b64enc(seal(c.txKey, ns, missing.dump(), ad(c.provider, c.id, 'n', ns)))}};
         enqueue(txTopic(c), f, false, now);
         c.lastNack = now; m_stats.nacksOut++;
-        if (m_role == Role::Provider) flush(now);   // a stalled consumer stream is worth an off-cadence message
+        if (m_role == Role::Provider && m_canSend) flush(now);   // a stalled consumer stream is worth an off-cadence message
     }
     void sendHi(Conn& c, int64_t now) {
         c.hiSent = true;
@@ -356,6 +386,9 @@ private:
         auto k = deriveKeys(shared, f.c);
         std::string plain;
         if (!open(k.c2p, 0, decode(f.b), ad(m_provider, f.c, 'o', 0), plain)) { m_stats.badFrames++; return; }
+        if (plain.size() != 8) { m_stats.badFrames++; return; }
+        int64_t at = 0; for (char ch : plain) at = (at << 8) | (unsigned char)ch;
+        if (now - at > m_p.maxOpenAgeMs || at - now > m_p.maxOpenAgeMs) { m_stats.staleOpens++; return; }
         Conn c; c.id = f.c; c.provider = m_provider; c.txKey = k.p2c; c.rxKey = k.c2p; c.nextRx = 1; c.lastRx = now;
         m_seen.insert(f.c);
         m_stats.connsOpened++;
@@ -395,6 +428,7 @@ private:
     std::vector<Pending> m_pending;
     size_t m_pendingBytes = 0;
     int64_t m_pendingSince = 0, m_lastFlush = -1000000;
+    bool m_canSend = true;
     Stats m_stats;
 };
 

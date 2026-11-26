@@ -57,18 +57,23 @@ c={'role':'provider','provider':{'address':sys.argv[2],'pnode':'127.0.0.1:3334'}
 if sys.argv[3]!='public': c.update(network=json.loads(sys.argv[1]), peerlessSeconds=0)
 print(json.dumps(c))" "$(net 61001)" "$provider" "${NET:-private}")
     ctl p call morpheus_bridge_core configure "str:$pcfg" | result
+    # the operator's step: sign the certificate text with the provider key (a wallet; here ethers), store it
+    msg=$(ctl p call morpheus_bridge_core certMessage str:30 | result)
+    cert=$(PROVIDER_KEY=$(python3 -c "import json; print(json.load(open('$dep'))['provider']['key'])") node "$here"/../local/sign-cert.cjs "$msg")
+    ctl p call morpheus_bridge_core setCert "str:$cert" | result
     "$0" consumer ;;
   consumer)   # (re)configure the consumer against the running provider
     provider=$(python3 -c "import json; print(json.load(open('$dep'))['provider']['address'].lower())")
     for i in $(seq 1 40); do pid=$(ctl p call morpheus_bridge_core nodeInfo 2>/dev/null | result | field peerId 2>/dev/null || true); [ -n "$pid" ] && break; sleep 1; done
     [ -n "${pid:-}" ] || { echo "provider node never came up"; ctl p call morpheus_bridge_core status | result; exit 1; }
     key=$(ctl p call morpheus_bridge_core bridgeKey | result)
-    echo "provider node $pid, bridge key $key"
+    echo "provider node $pid, bridge key $key ($([ -n "${MANUAL_KEY:-}" ] && echo configured || echo "consumer learns it from the signed announcement"))"
     ccfg=$(python3 -c "
 import json,sys
-c={'role':'consumer','routes':[{'provider':sys.argv[2],'bridgeKey':sys.argv[3],'listen':3989}]}
+c={'role':'consumer','routes':[{'provider':sys.argv[2],'listen':3989}]}
+if sys.argv[5]: c['routes'][0]['bridgeKey']=sys.argv[3]
 if sys.argv[4]!='public': c.update(network=json.loads(sys.argv[1]), peerlessSeconds=0)
-print(json.dumps(c))" "$(net 61002 "/ip4/127.0.0.1/tcp/61001/p2p/$pid")" "$provider" "$key" "${NET:-private}")
+print(json.dumps(c))" "$(net 61002 "/ip4/127.0.0.1/tcp/61001/p2p/$pid")" "$provider" "$key" "${NET:-private}" "${MANUAL_KEY:-}")
     ctl c call morpheus_bridge_core configure "str:$ccfg" | result
     ;;
   down)

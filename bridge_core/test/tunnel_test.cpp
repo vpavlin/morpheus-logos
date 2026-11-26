@@ -1,6 +1,7 @@
 // Tunnel engine tests over a simulated Delivery network in virtual time: loss, reordering, duplicates,
 // tampering, replays. Build: test/run-tests.sh
 #include "../src/mlb_tunnel.hpp"
+#include "../src/mlb_announce.hpp"
 #include <cstdio>
 #include <random>
 
@@ -230,6 +231,31 @@ int main() {
         CHECK(!opened, "open bound to the provider's own request topic");
     }
 
+    {
+        // a recorded connection replayed 3 minutes later (e.g. from a Store) to a provider that restarted, so its
+        // seen-set is empty: the sealed open timestamp makes it stale
+        Rig r;
+        std::string id = r.cons->localOpen(r.route, r.now);
+        r.cons->localData(id, "pay me again", r.now);
+        r.run(1000);
+        auto captured = r.net.log;
+        Tunnel::Hooks h; bool opened = false; h.remoteOpen = [&](const std::string&) { opened = true; };
+        Tunnel restarted(Tunnel::Role::Provider, {}, h); restarted.setProviderKey(r.bridge.priv, r.provider);
+        for (auto& [t, b] : captured) restarted.onMessage(t, b, r.now + 180000);
+        CHECK(!opened && restarted.stats().staleOpens >= 1, "a replayed open older than 2 min is refused after a restart");
+        Tunnel fresh(Tunnel::Role::Provider, {}, h); fresh.setProviderKey(r.bridge.priv, r.provider);
+        for (auto& [t, b] : captured) fresh.onMessage(t, b, r.now + 1000);
+        CHECK(opened, "(control) the same open within the window is accepted");
+    }
+
+    std::printf("[topics]\n");
+    {
+        Params p; p.shards = 3; Rig r(p);
+        auto pt = r.prov->sendTopics(), ct = r.cons->sendTopics();
+        CHECK(pt.size() == 3 && pt[0].find("-res0/") != std::string::npos, "provider publishes on its reply shards (and joins them)");
+        CHECK(ct.size() == 1 && ct[0] == reqTopic(r.provider), "consumer publishes on the request topic (and joins it)");
+    }
+
     std::printf("[sharded replies]\n");
     {
         Params p; p.shards = 4; Rig r(p); Streamer st(10, 3000);
@@ -241,6 +267,99 @@ int main() {
         std::set<std::string> topics; for (auto& [t, b] : r.net.log) if (t.find("-res") != std::string::npos) topics.insert(t);
         CHECK(ok == 12, "all streams complete over 4 reply shards");
         CHECK(topics.size() > 1, "replies spread over several shard topics");
+    }
+
+    std::printf("[send gate: nothing leaves while the node has no mesh]\n");
+    {
+        Rig r; Streamer st(10, 3000);
+        r.onProvData = [&](const std::string& c, const std::string& b) { if (b == "REQ") st.jobs.push_back({c, 0, r.now}); };
+        r.cons->setCanSend(false, r.now);
+        std::string id = r.cons->localOpen(r.route, r.now);
+        r.cons->localData(id, "REQ", r.now);
+        r.run(8000);
+        CHECK(r.net.log.empty() && r.cons->stats().msgsOut == 0, "gate closed: no messages, no retries piling up");
+        r.cons->setCanSend(true, r.now);
+        r.run(20000, [&](int64_t n) { st.step(r, n); });
+        CHECK(r.consRx[id] == expectStream(10), "gate opened: the held request goes out and the answer streams back");
+        CHECK(r.cons->stats().retransmits == 0, "no retransmits caused by the closed gate");
+    }
+
+    std::printf("[eth: keccak, addresses, personal_sign]\n");
+    const std::string hhKey = fromHex("59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d");
+    const std::string hhAddr = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
+    {
+        CHECK(toHex(eth::keccak256("")) == "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470", "keccak256 empty vector");
+        CHECK(toHex(eth::keccak256(std::string(200, 'a'))).size() == 64, "keccak256 multi-block input");
+        CHECK(eth::addressOfKey(hhKey) == hhAddr, "address of Hardhat account #1");
+        // produced by ethers Wallet.signMessage (the same as any wallet's personal_sign)
+        const std::string ethersSig = "aa8e074d9c0730101cc1e4e7df3959848f0b48b55d1be232fe18e69a61c13e0b38fcdd078dae058987bc671f25f3aed4a5c589c28e28b7b761671efba497734c1c";
+        CHECK(eth::recoverAddress(eth::personalHash("morpheus-logos bridge v1\nhello"), fromHex(ethersSig)) == hhAddr, "recovers an ethers personal_sign signature");
+        std::string sig = eth::sign(eth::personalHash("x"), hhKey);
+        CHECK(eth::recoverAddress(eth::personalHash("x"), sig) == hhAddr, "own signatures recover");
+        CHECK(eth::recoverAddress(eth::personalHash("y"), sig) != hhAddr, "a signature doesn't fit another message");
+    }
+
+    std::printf("[bridge certificates]\n");
+    auto makeCert = [&](const std::string& provider, const std::string& key, int64_t exp, const std::string& signer) {
+        return json{{"provider", provider}, {"bridgeKey", key}, {"expires", exp},
+                    {"sig", "0x" + toHex(eth::sign(eth::personalHash(certMessage(provider, key, exp)), signer))}};
+    };
+    const int64_t nowS = 1800000000;
+    const std::string bk = toHex(x25519Generate().pub);
+    {
+        json good = makeCert(hhAddr, bk, nowS + 86400, hhKey);
+        CHECK(verifyCert(good, nowS).empty(), "a certificate signed by the provider verifies");
+        CHECK(!verifyCert(good, nowS + 2 * 86400).empty(), "expired certificate refused");
+        json other = makeCert(hhAddr, bk, nowS + 86400, fromHex("5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"));
+        CHECK(verifyCert(other, nowS).find("not the provider") != std::string::npos, "certificate signed by someone else refused");
+        json swapped = good; swapped["bridgeKey"] = toHex(x25519Generate().pub);
+        CHECK(!verifyCert(swapped, nowS).empty(), "a swapped bridge key breaks the signature");
+        json far = makeCert(hhAddr, bk, nowS + 500LL * 86400, hhKey);
+        CHECK(!verifyCert(far, nowS).empty(), "certificates longer than 400 days refused");
+        json upper = good; upper["provider"] = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+        CHECK(verifyCert(upper, nowS).empty(), "checksummed (mixed-case) provider address accepted");
+    }
+
+    std::printf("[directory: query, answer, learn]\n");
+    {
+        std::vector<std::pair<std::string, std::string>> wire;
+        std::map<std::string, Directory::Entry> learned;
+        Directory::Hooks ph; ph.send = [&](const std::string& t, const std::string& b) { wire.push_back({t, b}); };
+        Directory::Hooks ch = ph; ch.learned = [&](const std::string& p, const Directory::Entry& e) { learned[p] = e; };
+        Directory prov(ph), cons(ch);
+        const int64_t nowMs = nowS * 1000;
+        prov.setOwnCert(makeCert(hhAddr, bk, nowS + 86400, hhKey), 2);
+        prov.tick(nowMs);
+        CHECK(wire.size() == 1 && wire[0].first == "/morpheus/1/providers/json", "provider announces at start");
+        cons.want(hhAddr);
+        cons.tick(nowMs);
+        CHECK(wire.size() == 2 && wire[1].second.find("\"q\"") != std::string::npos, "consumer asks at once");
+        prov.onMessage(wire[1].second, nowMs + 10);
+        CHECK(wire.size() == 3, "provider answers the query");
+        prov.onMessage(wire[1].second, nowMs + 20);
+        CHECK(wire.size() == 3, "a second query within 10 s is not answered again");
+        cons.onMessage(wire[2].second, nowMs + 30);
+        CHECK(learned.count(hhAddr) && toHex(learned[hhAddr].bridgePub) == bk && learned[hhAddr].shards == 2, "consumer learned key and shards");
+        cons.tick(nowMs + 60000);
+        CHECK(wire.size() == 3, "no more queries once the key is known");
+        // a forged announcement: someone else's signature for our provider
+        json forged = {{"v", 1}, {"t", "ann"}, {"shards", 1}, {"at", nowMs},
+                       {"cert", makeCert(hhAddr, toHex(x25519Generate().pub), nowS + 86400, fromHex("5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"))}};
+        cons.onMessage(forged.dump(), nowMs + 40);
+        CHECK(toHex(cons.lookup(hhAddr, nowMs + 40)->bridgePub) == bk && cons.toJson()["rejected"] == 1, "forged announcement rejected, key unchanged");
+    }
+
+    std::printf("[a route with no key, learned from the announcement]\n");
+    {
+        Rig r;
+        int open = r.cons->addRoute(r.provider, "", 1);
+        std::string id0 = r.cons->localOpen(open, r.now);
+        CHECK(id0.empty(), "no key yet: the open is refused (the bridge holds the socket)");
+        r.cons->setRouteKey(open, r.bridge.pub, 1);
+        std::string id = r.cons->localOpen(open, r.now);
+        r.cons->localData(id, "hello", r.now);
+        r.run(2000);
+        CHECK(r.provRx[id] == "hello", "after the key is learned the connection works");
     }
 
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
