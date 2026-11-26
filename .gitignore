@@ -6,3 +6,4 @@ testbed/local/run/
 testbed/local/deployment.json
 testbed/bin/
 testbed/delivery/run/
+testbed/delivery/run-up.log

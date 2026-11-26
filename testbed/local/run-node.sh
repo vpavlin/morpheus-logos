@@ -26,5 +26,7 @@ export MODELS_CONFIG_CONTENT="{\"models\":[{\"modelId\":\"$model\",\"modelName\"
 export RATING_CONFIG_CONTENT=
 export IPFS_DISABLED=true LOG_COLOR=false LOG_LEVEL_APP=${LOG_LEVEL:-info} LOG_LEVEL_TCP=${LOG_LEVEL:-info} LOG_LEVEL_ETH_RPC=warn LOG_LEVEL_STORAGE=warn
 export MODEL_API_DETECT_ENABLED=false
+# a loaded test machine makes the periodic model probe time out, and the P-node then refuses sessions
+export MODEL_HEALTH_CHECK_DISABLED=true
 cd "$data"
 exec "$bin"

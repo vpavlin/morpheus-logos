@@ -25,7 +25,13 @@ Several layers:
 
 - Replays can still cost bandwidth and a decryption attempt each; never a P-node request.
 - Clocks of consumer and provider must agree within 2 minutes.
-- Storing history for these topics at all is wasted Store space; delivery offers no per-topic opt-out we use yet.
+- **The backfill download itself can't be turned off yet** (2026-11-26). Delivery's `backfillEnabled` lives only in
+  the layered config's `messagingOverrides` (`backfill-enabled`). On delivery_module v0.3.2 the flat config (which
+  RLN-off logos.test needs) rejects the key, and the layered shape needs a preset (logos.test = RLN on); the
+  `kernelConf` shape the plugin documents isn't parsed by the library it ships. Backfill covers the time a node
+  was down, so an always-on provider pays little; a fresh node paid ~350 messages on our heavily tested topic.
+  Revisit with a delivery release whose layered config can run RLN off, or with RLN memberships (then the
+  logos.test preset plus `backfill-enabled: false` works).
 
 ## Evidence
 
