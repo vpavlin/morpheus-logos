@@ -142,3 +142,27 @@ Ollama (qwen2.5:3b). `testbed/delivery/bench.sh`:
 - **Delivery delivers every message twice to the module** (the vendored transport subscribes `messageReceived`
   again after the node is ready, for an old SDK bug). The module now drops repeats by message hash. WhisperBox
   carries the same transport and absorbs this by event id.
+
+### Over the public logos.test network (2026-11-26, RLN off)
+
+Same rig with `NET=public`: both bridge nodes join the public logos.test fleet (cluster 2, autosharded, no
+static peering), and the bytes cross the fleet's relays. With Václav's OK. Both nodes were ready ~14 s after
+start. `NET=public N=3 bench.sh`:
+
+| Phase | Consumer msgs | Provider msgs | Retransmits |
+|---|---|---|---|
+| On-chain session open + a short chat | 38 | 14 | consumer 20, provider 6 |
+| One long streamed answer (146 chunks, 176 KiB) | 5 | 53 | 0 |
+| 3 concurrent streamed answers | 7 | 50 | 0 |
+
+- **It works on the public fleet:** the session open and every answer arrived complete.
+- **The first phase paid for a young mesh:** the bridges were "ready" (node started) before the gossip mesh
+  for the shard had formed, so the first opens and requests were lost and resent (open retry, high-water
+  mark, NACK).
+  - Fix to do: report ready only once the node has relay peers on our shard, or send a probe and wait for its
+    echo.
+  - After that, zero retransmits.
+- **The answers were slower than on the private run:** the long one took 62 s.
+  - The cause was the machine, not Delivery: atlas was at load 8, and a direct Ollama request for the same prompt
+    timed out at 120 s.
+  - The provider still sent ~1 message per second of streaming.

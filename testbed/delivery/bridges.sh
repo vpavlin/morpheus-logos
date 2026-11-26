@@ -4,6 +4,7 @@
 # network (cluster 77, no fleet, RLN off, loopback only) — nothing leaves the machine:
 #   p: provider bridge, dials the P-node on 127.0.0.1:3334; its node listens on tcp 61001
 #   c: consumer bridge, listens on 127.0.0.1:3989 (the provider's registered endpoint); its node dials p's
+# NET=public: both nodes join the public logos.test fleet instead (RLN off), no static peering.
 # Needs: DELIVERY_LGX (upstream delivery_module v0.3.2), BRIDGE_LGX (morpheus_bridge_core), LOGOSCTL.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -50,7 +51,11 @@ case ${1:-} in
       ctl $s module load morpheus_bridge_core >/dev/null
     done
     sleep 2
-    pcfg=$(python3 -c "import json,sys; print(json.dumps({'role':'provider','network':json.loads(sys.argv[1]),'peerlessSeconds':0,'provider':{'address':sys.argv[2],'pnode':'127.0.0.1:3334'}}))" "$(net 61001)" "$provider")
+    pcfg=$(python3 -c "
+import json,sys
+c={'role':'provider','provider':{'address':sys.argv[2],'pnode':'127.0.0.1:3334'}}
+if sys.argv[3]!='public': c.update(network=json.loads(sys.argv[1]), peerlessSeconds=0)
+print(json.dumps(c))" "$(net 61001)" "$provider" "${NET:-private}")
     ctl p call morpheus_bridge_core configure "str:$pcfg" | result
     "$0" consumer ;;
   consumer)   # (re)configure the consumer against the running provider
@@ -59,7 +64,11 @@ case ${1:-} in
     [ -n "${pid:-}" ] || { echo "provider node never came up"; ctl p call morpheus_bridge_core status | result; exit 1; }
     key=$(ctl p call morpheus_bridge_core bridgeKey | result)
     echo "provider node $pid, bridge key $key"
-    ccfg=$(python3 -c "import json,sys; print(json.dumps({'role':'consumer','network':json.loads(sys.argv[1]),'peerlessSeconds':0,'routes':[{'provider':sys.argv[2],'bridgeKey':sys.argv[3],'listen':3989}]}))" "$(net 61002 "/ip4/127.0.0.1/tcp/61001/p2p/$pid")" "$provider" "$key")
+    ccfg=$(python3 -c "
+import json,sys
+c={'role':'consumer','routes':[{'provider':sys.argv[2],'bridgeKey':sys.argv[3],'listen':3989}]}
+if sys.argv[4]!='public': c.update(network=json.loads(sys.argv[1]), peerlessSeconds=0)
+print(json.dumps(c))" "$(net 61002 "/ip4/127.0.0.1/tcp/61001/p2p/$pid")" "$provider" "$key" "${NET:-private}")
     ctl c call morpheus_bridge_core configure "str:$ccfg" | result
     ;;
   down)
