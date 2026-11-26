@@ -6,6 +6,8 @@
 #include <QTimer>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
+#include <set>
 #include <filesystem>
 #include <fstream>
 #include <sys/stat.h>
@@ -38,10 +40,22 @@ struct MorpheusBridgeCoreImpl::State {
     mlb::Bridge* bridge = nullptr;
     std::string addrs, peerId;
     int64_t lastStat = 0;
+    // the transport subscribes messageReceived twice (once more after ready, for an old SDK bug), so every
+    // message arrives twice: drop repeats by message hash
+    std::set<std::string> seen; std::deque<std::string> seenOrder;
+    bool firstSight(const std::string& h) {
+        if (h.empty()) return true;
+        if (!seen.insert(h).second) return false;
+        seenOrder.push_back(h);
+        if (seenOrder.size() > 4096) { seen.erase(seenOrder.front()); seenOrder.pop_front(); }
+        return true;
+    }
+    uint64_t dupMsgs = 0;
+    int64_t lastTick = 0;
 };
 
 static int64_t nowMs() { return mlb::Bridge::now(); }
-static void logf(const std::string& s) { std::fprintf(stderr, "[morpheus_bridge] %s\n", s.c_str()); }
+static void mlbLog(const std::string& s) { std::fprintf(stderr, "[morpheus_bridge] %s\n", s.c_str()); }
 
 static std::string homeDir() { const char* h = std::getenv("HOME"); return h ? h : "/tmp"; }
 static bool writePrivate(const std::string& path, const std::string& data) {
@@ -120,7 +134,7 @@ void MorpheusBridgeCoreImpl::onContextReady() {
     m_s->dataDir = dir;
     loadKey();
     loadConfig();
-    logf("data " + dir + ", bridge key " + mlb::toHex(mlb::x25519PublicOf(m_s->keyPriv)) + ", role " + m_s->cfg.value("role", "(none)"));
+    mlbLog("data " + dir + ", bridge key " + mlb::toHex(mlb::x25519PublicOf(m_s->keyPriv)) + ", role " + m_s->cfg.value("role", "(none)"));
     // calls to other modules are refused inside onContextReady (Basecamp 0.3): the timer starts them
     m_timer = new QTimer();
     QObject::connect(m_timer, &QTimer::timeout, [this] { std::lock_guard<std::recursive_mutex> lk2(m_mtx); tick(); });
@@ -144,7 +158,7 @@ void MorpheusBridgeCoreImpl::loadConfig() {
     if (text.empty()) return;
     json c = json::parse(text, nullptr, false);
     const std::string why = checkConfig(c);
-    if (!why.empty()) { m_s->lastError = "config: " + why; logf(m_s->lastError); return; }
+    if (!why.empty()) { m_s->lastError = "config: " + why; mlbLog(m_s->lastError); return; }
     m_s->cfg = c;
     m_s->status = "Starting";
 }
@@ -161,11 +175,11 @@ void MorpheusBridgeCoreImpl::tick() {
         stopAll(false);
         return;
     }
-    s.t->tick(nowMs());
+    if (nowMs() - s.lastTick >= 3000) { s.lastTick = nowMs(); s.t->tick(nowMs()); }   // polls metrics: every 3 s
     if (s.ready && !s.t->ready()) { s.ready = false; s.status = "Reconnecting"; }
     if (s.bridge && nowMs() - s.lastStat >= 30000) {
         s.lastStat = nowMs();
-        logf("stat " + s.bridge->tunnel().stats().toJson().dump());
+        mlbLog("stat " + s.bridge->tunnel().stats().toJson().dump());
     }
 }
 
@@ -191,7 +205,7 @@ void MorpheusBridgeCoreImpl::startTransport() {
     ops.subscribe = [this, res](const std::string& t, DT::Cb cb) { modules().delivery_module.subscribeAsync(t, res(cb)); };
     ops.sendRaw = [this, res](const std::string& t, const LogosMap& p, DT::Cb cb) {
         modules().delivery_module.sendAsync(t, p, [res, cb](StdLogosResult r) {
-            if (!r.success) logf("send failed: " + r.error);
+            if (!r.success) mlbLog("send failed: " + r.error);
             res(cb)(r);
         });
     };
@@ -203,8 +217,12 @@ void MorpheusBridgeCoreImpl::startTransport() {
             if (!a.is_array() || a.size() < 4) return;
             const std::string topic = a.at(1).is_string() ? a.at(1).get<std::string>() : std::string();
             const int64_t ts = a.back().is_number() ? (int64_t)a.back().get<double>() : 0;
+            const std::string hash = a.at(0).is_string() ? a.at(0).get<std::string>() : a.at(0).dump();
             LogosMap payload = a.at(2);
-            hop([rcb, topic, payload, ts](MorpheusBridgeCoreImpl*) { rcb(topic, "", payload, ts); });
+            hop([rcb, topic, payload, ts, hash](MorpheusBridgeCoreImpl* self) {
+                if (!self->m_s->firstSight(hash)) { self->m_s->dupMsgs++; return; }
+                rcb(topic, "", payload, ts);
+            });
         });
         if (sub.valid()) st->subs.push_back(std::move(sub));
     };
@@ -227,7 +245,7 @@ void MorpheusBridgeCoreImpl::startTransport() {
     // peers dial US that would change our peer id under them: "peerlessSeconds": 0 turns it off
     cfg.peerlessSeconds = s.cfg.value("peerlessSeconds", 30);
     cfg.senderId = "mlb-" + mlb::toHex(mlb::randomBytes(4));
-    logf("delivery node config " + cfg.nodeConfigJson);
+    mlbLog("delivery node config " + cfg.nodeConfigJson);
     s.t = std::make_unique<DT>(std::move(ops), std::move(cfg));
     s.t->onFrame = [this](const loam::delivery::Frame& f) {
         if (m_s->bridge) m_s->bridge->onMessage(f.topic, f.bytes);
@@ -235,7 +253,7 @@ void MorpheusBridgeCoreImpl::startTransport() {
     s.t->onReady = [this, text] {
         auto& s2 = *m_s;
         s2.ready = true; s2.failures = 0; s2.status = "Running";
-        logf("delivery node ready");
+        mlbLog("delivery node ready");
         if (!s2.bridge) startBridge();
         for (auto& t : s2.bridge ? s2.bridge->topics() : std::vector<std::string>{}) s2.t->join(t);
         modules().delivery_module.getNodeInfoAsync("MyMultiaddresses", text([this](bool ok, const std::string& v) { if (ok) m_s->addrs = v; }));
@@ -244,9 +262,9 @@ void MorpheusBridgeCoreImpl::startTransport() {
     s.t->onError = [this](const std::string& e) {
         m_s->failures++; m_s->failedAt = nowMs();
         m_s->lastError = "node: " + e; m_s->status = "Node error";
-        logf("node error: " + e);
+        mlbLog("node error: " + e);
     };
-    s.t->onWarning = [](const std::string& w) { logf("transport: " + w); };
+    s.t->onWarning = [](const std::string& w) { mlbLog("transport: " + w); };
     s.status = "Connecting";
     s.t->start();
 }
@@ -259,9 +277,9 @@ void MorpheusBridgeCoreImpl::startBridge() {
     p.shards = s.cfg.value("shards", 1);
     State* st = m_s.get();
     auto send = [st](const std::string& topic, const std::string& bytes) {
-        if (st->t && !st->t->send(topic, bytes)) logf("dropped a message on " + topic + " (node not ready)");
+        if (st->t && !st->t->send(topic, bytes)) mlbLog("dropped a message on " + topic + " (node not ready)");
     };
-    s.bridge = new mlb::Bridge(provider ? mlb::Tunnel::Role::Provider : mlb::Tunnel::Role::Consumer, p, send, logf);
+    s.bridge = new mlb::Bridge(provider ? mlb::Tunnel::Role::Provider : mlb::Tunnel::Role::Consumer, p, send, mlbLog);
     if (provider) {
         const std::string pn = s.cfg["provider"]["pnode"].get<std::string>();
         const auto c = pn.rfind(':');
@@ -273,11 +291,11 @@ void MorpheusBridgeCoreImpl::startBridge() {
             if (!s.bridge->addRoute(r["provider"].get<std::string>(), mlb::fromHex(r["bridgeKey"].get<std::string>()),
                                     r.value("shards", 1), (quint16)r["listen"].get<int>(), &err)) {
                 s.lastError = "listen " + std::to_string(r["listen"].get<int>()) + ": " + err;
-                logf(s.lastError);
+                mlbLog(s.lastError);
             }
         }
     }
-    logf(std::string("bridge started as ") + (provider ? "provider" : "consumer"));
+    mlbLog(std::string("bridge started as ") + (provider ? "provider" : "consumer"));
 }
 
 void MorpheusBridgeCoreImpl::stopAll(bool keepTransport) {
@@ -301,7 +319,7 @@ std::string MorpheusBridgeCoreImpl::status() {
     json o = {{"version", kVersion}, {"status", s.status}, {"ready", s.ready}, {"role", s.cfg.value("role", "")},
               {"bridgeKey", mlb::toHex(mlb::x25519PublicOf(s.keyPriv))}, {"dataDir", s.dataDir}};
     if (!s.lastError.empty()) o["error"] = s.lastError;
-    if (s.t) { o["node"] = s.t->status(); }
+    if (s.t) { o["node"] = s.t->status(); o["dupMsgsDropped"] = s.dupMsgs; }
     if (s.bridge) { o["tunnel"] = s.bridge->status(); o["topics"] = s.bridge->topics(); }
     json c = s.cfg; o["config"] = c;
     return o.dump();

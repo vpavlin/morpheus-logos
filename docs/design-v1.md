@@ -118,3 +118,27 @@ Basecamp (later: morpheus_core, an ai-connector/1 module)
   provider's address). Irrelevant with the bridge (the endpoint is a local address), but a privacy point for the pitch.
 - **Testbed traps:** Hardhat's 1970 `initialDate`, missing Multicall3 on a fresh chain, the C-node waits for one
   confirmation block (needs interval mining), and model ids are derived from (owner, base id).
+
+### Over real Logos Delivery (2026-11-26)
+
+`morpheus_bridge_core` in two `logosctl` sessions (delivery_module v0.3.2), on a **private** Delivery network
+(cluster 77, RLN off, loopback; nothing on the public fleet), with the real proxy-router C-node and P-node and
+Ollama (qwen2.5:3b). `testbed/delivery/bench.sh`:
+
+| Phase | Consumer msgs | Provider msgs | Notes |
+|---|---|---|---|
+| On-chain session open + a short chat | 6 | 5 | ping, capabilities, session.request, the chat |
+| One long streamed answer (30 s, 179 chunks, 213 KiB) | 3 | 28 | ~1 per second of streaming (`batchMs` 1000) |
+| 5 concurrent streamed answers (47 s) | 11 | 45 | ~1 per second of activity, not per stream |
+
+- No retransmits on the private network.
+- The local Ollama answered the 5 concurrent requests one after another (first tokens at 0.8-39 s), so these
+  streams barely overlapped. With a GPU serving them in parallel, the provider count stays ~1 per second while
+  the per-stream cost would have been 5×.
+- **What this means for RLN:**
+  - a provider busy all the time sends **600 messages per 10 minutes at `batchMs` 1000, 300 at 2000**, whatever
+    its number of users;
+  - a consumer sends ~3 messages per chat turn.
+- **Delivery delivers every message twice to the module** (the vendored transport subscribes `messageReceived`
+  again after the node is ready, for an old SDK bug). The module now drops repeats by message hash. WhisperBox
+  carries the same transport and absorbs this by event id.

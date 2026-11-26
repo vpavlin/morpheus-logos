@@ -16,6 +16,16 @@ ctl() {
   HOME=$run/$s/home LOGOSCTL_CONFIG_DIR=$run/$s/cfg QT_QPA_PLATFORM=offscreen MORPHEUS_BRIDGE_DATA=$run/$s/data \
     timeout "${CTL_TIMEOUT:-60}" "$LOGOSCTL" "$@"
 }
+result() {   # the method's own answer out of logosctl's {"result": …} wrapper (JSON text answers decoded)
+  python3 -c '
+import json, sys
+v = json.loads(sys.stdin.read().strip().splitlines()[-1]).get("result")
+if isinstance(v, str):
+    try: v = json.loads(v)
+    except Exception: pass
+print(v if isinstance(v, str) else json.dumps(v))'
+}
+field() { python3 -c "import json,sys; print(json.load(sys.stdin).get('$1',''))"; }
 net() {   # net PORT [STATIC_ADDR]
   python3 - "$@" <<'PY'
 import json, sys
@@ -41,18 +51,21 @@ case ${1:-} in
     done
     sleep 2
     pcfg=$(python3 -c "import json,sys; print(json.dumps({'role':'provider','network':json.loads(sys.argv[1]),'peerlessSeconds':0,'provider':{'address':sys.argv[2],'pnode':'127.0.0.1:3334'}}))" "$(net 61001)" "$provider")
-    ctl p call morpheus_bridge_core configure "str:$pcfg"
-    for i in $(seq 1 40); do pid=$(ctl p call morpheus_bridge_core nodeInfo 2>/dev/null | tail -1 | python3 -c "import json,sys; v=json.load(sys.stdin); v=json.loads(v) if isinstance(v,str) else v; print(v.get('peerId',''))" 2>/dev/null || true); [ -n "$pid" ] && break; sleep 1; done
-    [ -n "${pid:-}" ] || { echo "provider node never came up"; ctl p call morpheus_bridge_core status | tail -1; exit 1; }
-    key=$(ctl p call morpheus_bridge_core bridgeKey | tail -1 | tr -d '"')
+    ctl p call morpheus_bridge_core configure "str:$pcfg" | result
+    "$0" consumer ;;
+  consumer)   # (re)configure the consumer against the running provider
+    provider=$(python3 -c "import json; print(json.load(open('$dep'))['provider']['address'].lower())")
+    for i in $(seq 1 40); do pid=$(ctl p call morpheus_bridge_core nodeInfo 2>/dev/null | result | field peerId 2>/dev/null || true); [ -n "$pid" ] && break; sleep 1; done
+    [ -n "${pid:-}" ] || { echo "provider node never came up"; ctl p call morpheus_bridge_core status | result; exit 1; }
+    key=$(ctl p call morpheus_bridge_core bridgeKey | result)
     echo "provider node $pid, bridge key $key"
     ccfg=$(python3 -c "import json,sys; print(json.dumps({'role':'consumer','network':json.loads(sys.argv[1]),'peerlessSeconds':0,'routes':[{'provider':sys.argv[2],'bridgeKey':sys.argv[3],'listen':3989}]}))" "$(net 61002 "/ip4/127.0.0.1/tcp/61001/p2p/$pid")" "$provider" "$key")
-    ctl c call morpheus_bridge_core configure "str:$ccfg"
+    ctl c call morpheus_bridge_core configure "str:$ccfg" | result
     ;;
   down)
     for s in p c; do [ -d "$run/$s" ] && ctl $s daemon stop >/dev/null 2>&1 || true; done ;;
   status)
-    for s in p c; do echo "== $s"; ctl $s call morpheus_bridge_core status | tail -1 | python3 -c "import json,sys; v=json.load(sys.stdin); v=json.loads(v) if isinstance(v,str) else v; t=v.get('tunnel',{}); print(json.dumps({k:v.get(k) for k in ('status','ready','node','error')}), json.dumps({k:t.get(k) for k in ('msgsOut','msgsIn','bytesOut','retransmits','nacksOut','badFrames','connsOpened','connsClosed')}))"; done ;;
+    for s in p c; do echo "== $s"; ctl $s call morpheus_bridge_core status | result | python3 -c "import json,sys; v=json.load(sys.stdin); t=v.get('tunnel',{}); print(json.dumps({k:v.get(k) for k in ('status','ready','node','error')}), json.dumps({k:t.get(k) for k in ('msgsOut','msgsIn','bytesOut','retransmits','nacksOut','badFrames','connsOpened','connsClosed')}))"; done ;;
   ctl) shift; ctl "$@" ;;
-  *) echo "usage: $0 up|down|status|ctl SESSION ARGS…"; exit 2 ;;
+  *) echo "usage: $0 up|consumer|down|status|ctl SESSION ARGS…"; exit 2 ;;
 esac
