@@ -72,7 +72,7 @@ struct Params {
     int64_t lingerMs = 30000;          // keep a closed connection around for retransmits
     int64_t openRetryMs = 3000;        // consumer: resend an unanswered open
     size_t chunk = 32 * 1024;          // max plaintext per data frame
-    size_t maxMessage = 120 * 1024;    // Delivery caps at 150 KiB; stay under with JSON/base64 overhead
+    size_t maxMessage = 96 * 1024;     // Delivery caps at 150 KiB; the transport base64s our JSON again (×4/3)
     size_t keepSent = 512;             // frames kept per connection for retransmits
     int shards = 1;                    // provider reply topics
 };

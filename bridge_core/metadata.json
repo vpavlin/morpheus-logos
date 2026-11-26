@@ -1,0 +1,29 @@
+{
+ "name": "morpheus_bridge_core",
+ "version": "0.1.0",
+ "type": "core",
+ "interface": "universal",
+ "category": "ai",
+ "description": "Morpheus over Logos Delivery: tunnels Morpheus proxy-router connections (consumer node <-> provider node) through Logos Delivery, sealed end to end (X25519 + ChaCha20-Poly1305), with a provider's replies multiplexed into one message per batch to fit RLN budgets. Run as provider next to a P-node, or as consumer next to a C-node.",
+ "main": "morpheus_bridge_core_plugin",
+ "dependencies": [
+  "delivery_module"
+ ],
+ "nix": {
+  "packages": {
+   "build": [
+    "openssl"
+   ],
+   "runtime": [
+    "openssl"
+   ]
+  },
+  "external_libraries": [],
+  "cmake": {
+   "find_packages": [],
+   "extra_sources": [],
+   "extra_include_dirs": [],
+   "extra_link_libraries": []
+  }
+ }
+}

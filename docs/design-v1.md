@@ -86,3 +86,35 @@ Basecamp (later: morpheus_core, an ai-connector/1 module)
 - **Delivery:** two logosctl sessions with the bridges, on a private RLN-off network.
 - **Proof:** a streamed chat completion C-node → bridges → P-node → Ollama and back, with real message
   counts.
+
+## Status and measurements (2026-11-26)
+
+**Built:**
+- `bridge_core/src/mlb_tunnel.hpp`: the tunnel engine. Pure C++, OpenSSL; 30/30 tests over a simulated network
+  with loss, reordering, duplicates, tampering and replays (`bridge_core/test/run-tests.sh`).
+  - Sealing: X25519 (consumer ephemeral × bridge static) → HKDF-SHA256 → ChaCha20-Poly1305. Associated data
+    binds every frame to provider | connection | kind | sequence.
+  - Reliability: NACK on gaps, a high-water mark after a quiet spell (tail loss), resending an unanswered open,
+    buffering frames that arrive before their open, refusing replayed opens.
+  - Batching: consumer ~30 ms; provider first answer bytes at ~50 ms (time to first token), then one message per
+    `batchMs` (1 s) for **all** connections; optional reply shards.
+- `bridge_core/src/mlb_bridge.hpp`: the Qt TCP glue (consumer listens; provider dials the P-node).
+- `bridge_core` as a Logos core module (`morpheus_bridge_core`, delivery_module v0.3.2, builder 0.3.3).
+- `testbed/local`: Morpheus's own contracts on a local Hardhat chain, provider/model/bid registered, proxy-router
+  as P-node (→ Ollama qwen2.5:3b) and C-node. `up.sh`, `chat.sh`.
+
+**Proven with the real proxy-router** (`tools/mlb_pair`: both bridges in one process, in-process network):
+
+| Run | What went through the tunnel | Consumer msgs | Provider msgs |
+|---|---|---|---|
+| 80 ms latency | on-chain session open (ping, capabilities, session.request) + one 19 s streamed answer | 6 | 17 |
+| 150 ms latency, **10% loss** | session open + a 27 s and a 7 s streamed answer | 13 | 35 (10 retransmits) |
+
+**Findings:**
+- **Bytes:** Morpheus encrypts every streamed chunk separately (ECIES, hex), about 1.5 KB per token chunk. A
+  700-character answer was ~228 KB. At one message per second that's far below Delivery's 150 KiB/message, but it
+  is the bandwidth that Delivery relays carry. Asking Morpheus for batched or binary encryption would cut it 3-5×.
+- **The P-node posts its registered endpoint to portchecker.io at every start** (a third party learns every
+  provider's address). Irrelevant with the bridge (the endpoint is a local address), but a privacy point for the pitch.
+- **Testbed traps:** Hardhat's 1970 `initialDate`, missing Multicall3 on a fresh chain, the C-node waits for one
+  confirmation block (needs interval mining), and model ids are derived from (owner, base id).
