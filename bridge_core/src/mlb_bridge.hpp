@@ -43,6 +43,7 @@ public:
             m_t->tick(n);
             if (m_t->canSend()) m_dir->tick(n);
             expireWaiting(n);
+            if (m_paused && m_t->pendingBytes() < kMaxPending / 2) resumeReading();
         });
         m_timer.start();
     }
@@ -108,6 +109,8 @@ public:
         s["sockets"] = m_socks.size();
         s["waiting"] = m_waiting.size();
         s["canSend"] = m_t->canSend();
+        s["pendingBytes"] = m_t->pendingBytes();
+        s["readsPaused"] = m_paused;
         s["directory"] = m_dir->toJson();
         s["historyDropped"] = m_historyDropped;
         s["otherTopicDropped"] = m_otherDropped;
@@ -169,10 +172,7 @@ private:
 
     void adopt(const std::string& id, QTcpSocket* s) {
         m_socks[id] = s;
-        QObject::connect(s, &QTcpSocket::readyRead, this, [this, id, s] {
-            const QByteArray b = s->readAll();
-            if (!b.isEmpty()) m_t->localData(id, std::string(b.constData(), b.size()), now());
-        });
+        QObject::connect(s, &QTcpSocket::readyRead, this, [this, id, s] { readFrom(id, s); });
         QObject::connect(s, &QTcpSocket::disconnected, this, [this, id, s] {
             const QByteArray rest = s->readAll();
             if (!rest.isEmpty()) m_t->localData(id, std::string(rest.constData(), rest.size()), now());
@@ -185,6 +185,24 @@ private:
             m_t->localClose(id, now());
             forget(id);
         });
+    }
+    // back-pressure: while more than kMaxPending bytes wait to be sent (the send gate is closed, or the network is
+    // slower than the local socket), stop reading; the data waits in the socket and TCP slows the writer down
+    static constexpr size_t kMaxPending = 4 * 1024 * 1024;
+    void readFrom(const std::string& id, QTcpSocket* s) {
+        if (m_t->pendingBytes() >= kMaxPending) {
+            if (!m_paused) log("send queue full (" + std::to_string(m_t->pendingBytes()) + " bytes): pausing local reads");
+            m_paused = true;
+            return;
+        }
+        const QByteArray b = s->read(256 * 1024);
+        if (!b.isEmpty()) m_t->localData(id, std::string(b.constData(), b.size()), now());
+        if (s->bytesAvailable() > 0) QMetaObject::invokeMethod(this, [this, id] { auto it = m_socks.find(id); if (it != m_socks.end()) readFrom(id, it->second); }, Qt::QueuedConnection);
+    }
+    void resumeReading() {
+        m_paused = false;
+        log("send queue drained: resuming local reads");
+        for (auto& [id, s] : m_socks) if (s && s->bytesAvailable() > 0) readFrom(id, s);
     }
     void forget(const std::string& id) {
         auto it = m_socks.find(id);
@@ -234,6 +252,7 @@ private:
     std::map<std::string, std::string> m_pendingWrites;
     std::set<std::string> m_closeAfterFlush;
     uint64_t m_historyDropped = 0, m_otherDropped = 0;
+    bool m_paused = false;
 };
 
 }  // namespace mlb

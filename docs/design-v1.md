@@ -1,5 +1,8 @@
 # Morpheus over Logos Delivery, V1: carry the traffic, not just the control plane
 
+> The decisions made while building this are in [`docs/adr/`](adr/README.md); the module reference is
+> [`bridge-module.md`](bridge-module.md), the test guide [`testing.md`](testing.md).
+
 2026-11-26. Background research: `vpavlin/ai-gateway-basecamp` docs/research-morpheus-p2p.md. External pitch:
 https://data.vpavlin.xyz/u/morpheus-logos/.
 
@@ -61,15 +64,17 @@ Basecamp (later: morpheus_core, an ai-connector/1 module)
   - The data in each Delivery message is **sealed**: X25519 + ChaCha20-Poly1305, with the consumer's
     ephemeral key and the p-bridge's published key.
   - So relays never see content, even for providers that don't encrypt prompts themselves.
-- **Topics** (`/morpheus/1/...`):
-  - `p-<provider address>/req`: requests to a provider;
-  - `p-<provider address>/res-<shard>`: the multiplexed answers;
-  - `providers`: signed presence announcements (`{provider, bridgeKey, shards, models?, at}`).
+- **Topics:**
+  - `/morpheus/1/p-<provider>-req/json`: requests to a provider;
+  - `/morpheus/1/p-<provider>-res<shard>/json`: the multiplexed answers;
+  - `/morpheus/1/providers/json`: announcements of bridge certificates signed with the provider's on-chain key,
+    and consumers' queries (ADR 0006).
 - **Trust:**
   - A fake bridge can't impersonate a provider: the provider's own MOR-RPC messages are signed with its
     on-chain key, and the C-node checks them.
   - A fake bridge can only drop traffic (a DoS).
-  - The announcement adds a signature by the provider's key, so consumers find the right bridge.
+  - The bridge certificate is signed by the provider's on-chain key, so nobody else can announce a bridge key for
+    a provider (ADR 0006).
 - **Implementation:** the bridges are **Logos core modules** (C++, universal), using `delivery_module`.
   - Headless on a provider box via `logosctl`, or inside Basecamp for the consumer.
   - TCP via `QTcpServer` / `QTcpSocket`.
@@ -166,3 +171,20 @@ start. `NET=public N=3 bench.sh`:
   - The cause was the machine, not Delivery: atlas was at load 8, and a direct Ollama request for the same prompt
     timed out at 120 s.
   - The provider still sent ~1 message per second of streaming.
+
+### After the fixes (2026-11-26, ADRs 0005-0008)
+
+Signed certificates (the consumer learns the bridge key; nothing configured by hand), the relay-mesh send gate,
+joined send topics, Store history dropped, timestamped opens, open-retry backoff.
+
+| Network | Phase | Consumer msgs | Provider msgs | Retransmits |
+|---|---|---|---|---|
+| private | session open + short chat | 6 | 5 | 0 / 0 |
+| private | one long answer (172 chunks, 205 KiB) | 3 | 61 | 0 / 0 |
+| private | 3 concurrent answers | 7 | 30 | 0 / 0 |
+| public logos.test | session open + short chat | 8 | 6 | 1 / 0 (was 20 / 6) |
+| public logos.test | one long answer (204 chunks, 244 KiB, 105 s) | 3 | 89 | 0 / 0 |
+| public logos.test | 2 concurrent answers | 7 | 58 | 0 / 0 |
+
+The answers were slow because the local Ollama shared a loaded machine: ~1 provider message per second of
+streaming holds. Tests: 58 engine checks + 10 Qt integration checks (`bridge_core/test/run-tests.sh`).

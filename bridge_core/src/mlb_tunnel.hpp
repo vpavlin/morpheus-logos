@@ -189,7 +189,7 @@ public:
             if (hasGap(c) && now - c.gapSince >= m_p.nackAfterMs && now - c.lastNack >= m_p.nackAfterMs) sendNack(c, now);
             if (c.nextTx > 0 && !c.hiSent && now - c.lastTx >= m_p.hiAfterMs) sendHi(c, now);
             // consumer: the provider can't NACK an open it never got (it has no keys yet) → resend it until it answers
-            if (m_role == Role::Consumer && c.nextRx == 0 && !c.finishedAt && c.openTries < 5 && now - c.lastOpen >= m_p.openRetryMs) {
+            if (m_role == Role::Consumer && c.nextRx == 0 && !c.finishedAt && c.openTries < 5 && now - c.lastOpen >= (m_p.openRetryMs << c.openTries)) {   // 3, 6, 12, 24, 48 s: a slow P-node isn't a lost open
                 auto o = c.sent.find(0);
                 if (o != c.sent.end()) { enqueue(txTopic(c), o->second, false, now); m_stats.retransmits++; }
                 c.openTries++; c.lastOpen = now;
@@ -214,6 +214,7 @@ public:
     }
     bool canSend() const { return m_canSend; }
     const Stats& stats() const { return m_stats; }
+    size_t pendingBytes() const { return m_pendingBytes; }
     size_t connCount() const { return m_conns.size(); }
     json connsJson() const {
         json a = json::array();
