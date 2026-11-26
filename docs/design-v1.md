@@ -1,0 +1,88 @@
+# Morpheus over Logos Delivery, V1: carry the traffic, not just the control plane
+
+2026-11-26. Background research: `vpavlin/ai-gateway-basecamp` docs/research-morpheus-p2p.md. External pitch:
+https://data.vpavlin.xyz/u/morpheus-logos/.
+
+## Decision: V1 carries the prompts and the answers
+
+Control-plane-only (discovery, ping, approvals over Delivery; answers over direct TCP) protects comparison
+shopping and makes encryption the default. The two things that make Delivery *valuable* need the data plane:
+- providers without a public IP;
+- consumers whose IP the provider never sees.
+
+So V1 tunnels the **whole** Morpheus connection over Delivery. Control-plane-only remains a mode, not the goal.
+
+## What a client and a provider need to hold, in RLN terms
+
+**Fixed numbers today** (liblogosdelivery source, `logos-rln-budget` skill):
+- 100 messages per 10-minute epoch per membership, hard-capped (`MAX_MESSAGE_LIMIT=100`);
+- shared by every app on that node;
+- 150 KiB per message.
+
+| Traffic | Messages |
+|---|---|
+| Open a session (capabilities, `session.request`, the approval) | ~3 out, ~3 back |
+| One chat turn: the prompt | 1 (any prompt up to ~150 KiB) |
+| One answer, **one message per stream** | streamed in batches: first batch at TTFT, then every ~2 s, at most ~8; a typical 10-second answer ≈ 5-6 |
+| Close / report | ~1 out, ~1 back |
+| Provider presence announcement | 1 every few minutes |
+
+**A client is easy:**
+- Even heavy use (2 turns a minute) is ~20-25 messages per 10 minutes, **inside today's 100**.
+- It is shared with the user's other Logos apps, so AI would use a quarter of the budget.
+- Receiving is free: RLN meters only publishing.
+
+**A provider is the hard part,** and how it answers decides the number:
+- **One message per stream:** ~5-6 messages per answer. A single-GPU provider answering 20-40 requests a
+  minute needs ~1,000-2,500 per 10 minutes, **10-25× today's cap**.
+- **Multiplexed (the design here):** every ~1-2 s the provider sends **one** sealed message carrying the
+  pending chunks of **all** its active streams, addressed by connection id inside the encrypted payload.
+  - The cost is flat: **300-600 messages per 10 minutes, whatever the number of users**, until 150 KiB/s is
+    full (thousands of tokens per second).
+  - That's **3-6× today's cap**, so a provider needs a higher-rate membership or a few memberships.
+  - Price: clients receive the batch of everyone on that provider's reply topic and keep only their own
+    (encrypted). Fine for desktops. Shard the topic (N reply topics by connection id) to bound it. A bonus: an
+    anonymity set among a provider's clients.
+- **Ask for Logos:** a membership tier above 100/epoch for service nodes (providers, hubs). The same question
+  is already open for our sync hubs.
+
+**Development** runs on a private Delivery network with RLN off (`preset:""`), measuring real counts.
+
+## Architecture
+
+```
+Basecamp (later: morpheus_core, an ai-connector/1 module)
+  └─ C-node (Morpheus proxy-router, consumer)  ──TCP──>  c-bridge  ══ Logos Delivery ══  p-bridge  ──TCP──>  P-node  ──>  LLM (Ollama…)
+```
+
+- **Bridges are byte tunnels for Morpheus TCP connections.** They don't parse MOR-RPC, so nothing on
+  Morpheus's side changes and future MOR-RPC versions just work.
+- **Frames:** `open` / `data` / `close`, with a connection id and sequence numbers.
+  - The data in each Delivery message is **sealed**: X25519 + ChaCha20-Poly1305, with the consumer's
+    ephemeral key and the p-bridge's published key.
+  - So relays never see content, even for providers that don't encrypt prompts themselves.
+- **Topics** (`/morpheus/1/...`):
+  - `p-<provider address>/req`: requests to a provider;
+  - `p-<provider address>/res-<shard>`: the multiplexed answers;
+  - `providers`: signed presence announcements (`{provider, bridgeKey, shards, models?, at}`).
+- **Trust:**
+  - A fake bridge can't impersonate a provider: the provider's own MOR-RPC messages are signed with its
+    on-chain key, and the C-node checks them.
+  - A fake bridge can only drop traffic (a DoS).
+  - The announcement adds a signature by the provider's key, so consumers find the right bridge.
+- **Implementation:** the bridges are **Logos core modules** (C++, universal), using `delivery_module`.
+  - Headless on a provider box via `logosctl`, or inside Basecamp for the consumer.
+  - TCP via `QTcpServer` / `QTcpSocket`.
+- **Dialing:** the C-node dials the provider `endpoint` from the registry.
+  - In our local testbed we register the c-bridge's local address as the endpoint.
+  - For real use: an endpoint-override map in the C-node (a small patch), or a registry convention
+    `logos://<provider>`. One of the asks to Morpheus.
+
+## Testbed: no test MOR needed
+
+- **Chain:** Hardhat's local node, with Morpheus's own contracts deployed by their migration
+  (`smart-contracts/deploy/1_full_protocol.migration.ts`) and MOR minted locally.
+- **Nodes:** proxy-router as P-node (model: local Ollama) and as C-node, both pointed at the local chain.
+- **Delivery:** two logosctl sessions with the bridges, on a private RLN-off network.
+- **Proof:** a streamed chat completion C-node → bridges → P-node → Ollama and back, with real message
+  counts.
