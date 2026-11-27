@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 
 using json = nlohmann::json;
-static const char* kVersion = "0.1.0";
+static const char* kVersion = "0.1.1";
 // The testbed on the office mesh (atlas): config, filtered chain RPC, faucet. MORPHEUS_GATEWAY or setGateway() override.
 static const char* kDefaultGateway = "http://[fdb0:9afc:a5ef:1b53:ddb5:f076:5ba1:6aad]:8547";
 static const int kDefaultApiPort = 8790;
@@ -67,6 +67,10 @@ struct MorpheusClientImpl::State {
     std::vector<std::function<void(const std::string& err)>> waitingForSession;
     QTcpServer* api = nullptr; quint16 apiPort = 0;
     uint64_t chats = 0, sessionsOpened = 0;
+    // the consumer bridge: ready = listening, the relay mesh up, the provider's key learned
+    bool bridgeReady = false; std::string bridgeState; int64_t lastBridgePoll = 0;
+    struct Waiter { int64_t deadline; std::function<void(const std::string&)> done; };
+    std::vector<Waiter> waitingForBridge;
 };
 
 // ── small HTTP helpers (Qt network, async) ──────────────────────────────────────────────────────
@@ -183,6 +187,37 @@ void MorpheusClientImpl::tick() {
         return;
     }
 
+    // 2b. is the bridge ready? (it listens only once its Delivery node runs: 15 s to 2 min on the public network)
+    if (nowMs() - s.lastBridgePoll > 3000) {
+        s.lastBridgePoll = nowMs();
+        const std::string provider = s.net["provider"].value("address", "");
+        modules().morpheus_bridge_core.statusAsync([self, provider](std::string r) {
+            self([r, provider](MorpheusClientImpl* p) {
+                auto& st = *p->m_s;
+                json v = json::parse(r, nullptr, false);
+                bool ready = false; std::string why = "no answer from morpheus_bridge_core";
+                if (v.is_object()) {
+                    const bool running = v.value("status", "") == "Running";
+                    const bool sending = v.value("sending", false);
+                    const bool known = v.contains("tunnel") && v["tunnel"]["directory"]["known"].contains(provider);
+                    ready = running && sending && known;
+                    why = !running ? "Delivery node " + v.value("status", "?") : !sending ? "waiting for relay peers"
+                        : !known ? "waiting for the provider's signed announcement" : "ready";
+                }
+                if (ready != st.bridgeReady) logf(std::string("bridge ") + (ready ? "ready" : "not ready: " + why));
+                st.bridgeReady = ready; st.bridgeState = why;
+                if (ready && !st.waitingForBridge.empty()) {
+                    auto w = std::move(st.waitingForBridge); st.waitingForBridge.clear();
+                    for (auto& x : w) p->ensureSession(x.done);
+                }
+            })();
+        });
+        for (auto it = s.waitingForBridge.begin(); it != s.waitingForBridge.end();) {
+            if (nowMs() > it->deadline) { auto d = it->done; it = s.waitingForBridge.erase(it); d("Logos Delivery isn't ready (" + s.bridgeState + ")"); }
+            else ++it;
+        }
+    }
+
     // 3. balances (every 15 s) and, on a testbed, a one-time faucet request for an empty wallet
     if (nowMs() - s.lastBalance > 15000) {
         s.lastBalance = nowMs();
@@ -250,7 +285,8 @@ void MorpheusClientImpl::tick() {
         s.phase = "consumer node starting";
         logf("consumer node started: api 127.0.0.1:" + std::to_string(s.webPort));
     }
-    if (s.node && s.phase == "consumer node starting" && nowMs() - s.nodeStartedAt > 3000) s.phase = "ready";
+    if (s.node && (s.phase == "consumer node starting" || s.phase == "ready" || s.phase.rfind("waiting", 0) == 0) && nowMs() - s.nodeStartedAt > 3000)
+        s.phase = s.bridgeReady ? "ready" : "waiting for Logos Delivery: " + s.bridgeState;
 
     // 5. the local OpenAI-compatible API
     if (!s.api) {
@@ -295,6 +331,7 @@ void MorpheusClientImpl::ensureSession(std::function<void(const std::string&)> d
     auto& s = *m_s;
     if (!s.sessionId.empty() && s.sessionEnds - nowMs() > 60000) { done(""); return; }
     if (!s.node) { done("the consumer node isn't running" + (s.error.empty() ? std::string() : ": " + s.error)); return; }
+    if (!s.bridgeReady) { s.waitingForBridge.push_back({nowMs() + 120000, std::move(done)}); return; }
     s.waitingForSession.push_back(std::move(done));
     if (s.opening) return;
     s.opening = true;
@@ -455,7 +492,7 @@ std::string MorpheusClientImpl::status() {
               {"node", {{"running", s.node != nullptr}, {"api", s.node ? "http://127.0.0.1:" + std::to_string(s.webPort) : ""},
                         {"log", s.dataDir + "/node/node.log"}}},
               {"session", {{"id", s.sessionId}, {"endsInS", s.sessionEnds ? std::max<int64_t>(0, (s.sessionEnds - nowMs()) / 1000) : 0}, {"opened", s.sessionsOpened}}},
-              {"chats", s.chats}, {"dataDir", s.dataDir}};
+              {"chats", s.chats}, {"dataDir", s.dataDir}, {"delivery", {{"ready", s.bridgeReady}, {"state", s.bridgeState}}}};
     if (s.net.is_object()) o["network"] = {{"name", s.net.value("network", "")}, {"chainId", s.net.value("chainId", 0)},
                                           {"provider", s.net["provider"].value("address", "")}, {"model", s.net["model"].value("name", "")}};
     if (!s.error.empty()) o["error"] = s.error;
