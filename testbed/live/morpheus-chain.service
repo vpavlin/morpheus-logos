@@ -1,0 +1,11 @@
+[Unit]
+Description=Morpheus testbed: local Hardhat chain (127.0.0.1:8545)
+[Service]
+WorkingDirectory=/home/vpavlin/morpheus-logos/testbed/morpheus/smart-contracts
+ExecStart=/usr/bin/env npx hardhat node --config hardhat.local.config.ts --hostname 127.0.0.1 --port 8545
+ExecStartPost=/home/vpavlin/morpheus-logos/testbed/live/deploy.sh
+TimeoutStartSec=300
+MemoryMax=4G
+Restart=on-failure
+[Install]
+WantedBy=default.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Morpheus testbed: provider node (proxy-router -> Ollama)
+After=morpheus-chain.service
+BindsTo=morpheus-chain.service
+[Service]
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/vpavlin/morpheus-logos/testbed/local/run-node.sh provider
+MemoryMax=2G
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=morpheus-chain.service

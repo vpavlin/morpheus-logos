@@ -1,0 +1,14 @@
+[Unit]
+Description=Morpheus testbed: provider bridge (logosctl, public logos.test)
+After=morpheus-pnode.service
+[Service]
+Environment=DELIVERY_LGX=/home/vpavlin/morpheus-live/delivery-lgx/logos-delivery_module-module-lib.lgx
+Environment=BRIDGE_LGX=/home/vpavlin/morpheus-live/bridge-lgx/logos-morpheus_bridge_core-module-lib.lgx
+ExecStart=/home/vpavlin/morpheus-logos/testbed/live/pbridge.sh run
+ExecStartPost=/home/vpavlin/morpheus-logos/testbed/live/pbridge.sh configure
+TimeoutStartSec=300
+MemoryMax=2G
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=default.target

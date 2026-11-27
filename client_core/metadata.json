@@ -1,0 +1,29 @@
+{
+ "name": "morpheus_client",
+ "version": "0.1.0",
+ "type": "core",
+ "interface": "universal",
+ "category": "ai",
+ "description": "A Morpheus consumer in Basecamp: runs Morpheus's own consumer node (proxy-router, bundled) with a wallet created on this machine, sends its traffic to providers over Logos Delivery (morpheus_bridge_core), opens and renews Morpheus sessions by itself, and offers an OpenAI-compatible API on 127.0.0.1:8790 for AI Gateway or any OpenAI client.",
+ "main": "morpheus_client_plugin",
+ "dependencies": [
+  "morpheus_bridge_core"
+ ],
+ "nix": {
+  "packages": {
+   "build": [
+    "openssl"
+   ],
+   "runtime": [
+    "openssl"
+   ]
+  },
+  "external_libraries": [],
+  "cmake": {
+   "find_packages": [],
+   "extra_sources": [],
+   "extra_include_dirs": [],
+   "extra_link_libraries": []
+  }
+ }
+}
