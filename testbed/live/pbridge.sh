@@ -18,7 +18,9 @@ case $1 in
     ctl module load morpheus_bridge_core >/dev/null
     dep=$here/../local/deployment.json
     provider=$(python3 -c "import json; print(json.load(open('$dep'))['provider']['address'].lower())")
-    ctl call morpheus_bridge_core configure "str:{\"role\":\"provider\",\"provider\":{\"address\":\"$provider\",\"pnode\":\"127.0.0.1:3334\"}}" | res
+    # logos.test RLN off with the fleet's current entry nodes (keys rotated 2026-11-27: older builds carry stale IDs)
+    cfg=$(python3 -c "import json,sys; print(json.dumps({'role':'provider','provider':{'address':sys.argv[1],'pnode':'127.0.0.1:3334'},'network':{'preset':'logos.test','entryNodes':[l.strip() for l in open(sys.argv[2]) if l.strip()]}}))" "$provider" "$here/entry-nodes.txt")
+    ctl call morpheus_bridge_core configure "str:$cfg" | res
     msg=$(ctl call morpheus_bridge_core certMessage str:30 | res)
     cert=$(PROVIDER_KEY=$(python3 -c "import json; print(json.load(open('$dep'))['provider']['key'])") node "$here"/../local/sign-cert.cjs "$msg")
     ctl call morpheus_bridge_core setCert "str:$cert" | res ;;
