@@ -3,7 +3,7 @@
 
   inputs = {
     logos-module-builder.url = "github:logos-co/logos-module-builder/3a64943fe6827bab4c4686fb35c37d24d5df0710";   # tag 0.3.3 (Basecamp 0.3.2)
-    morpheus_bridge_core.url = "github:vpavlin/morpheus-logos/5aa996c7644bbec3c14bbbcf6133bdd44852953c?dir=bridge_core";
+    morpheus_bridge_core.url = "github:vpavlin/morpheus-logos/b4a98b4e8909f33bec35ad4a415283d6965868a3?dir=bridge_core";
   };
 
   outputs = inputs@{ logos-module-builder, ... }:
