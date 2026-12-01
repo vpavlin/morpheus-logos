@@ -294,6 +294,7 @@ void MorpheusBridgeCoreImpl::startBridge() {
     mlb::Params p;
     p.batchMs = s.cfg.value("batchMs", (int64_t)1000);
     p.shards = s.cfg.value("shards", 1);
+    p.measureCompression = s.cfg.value("measureCompression", false);
     State* st = m_s.get();
     auto send = [st](const std::string& topic, const std::string& bytes) {
         if (st->t && !st->t->send(topic, bytes)) mlbLog("dropped a message on " + topic + " (node not ready)");

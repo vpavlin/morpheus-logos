@@ -26,7 +26,7 @@
 #include <sys/stat.h>
 
 using json = nlohmann::json;
-static const char* kVersion = "0.1.2";
+static const char* kVersion = "0.1.3";
 // The testbed on the office mesh (atlas): config, filtered chain RPC, faucet. MORPHEUS_GATEWAY or setGateway() override.
 static const char* kDefaultGateway = "http://[fdb0:9afc:a5ef:1b53:ddb5:f076:5ba1:6aad]:8547";
 static const int kDefaultApiPort = 8790;
@@ -161,7 +161,9 @@ void MorpheusClientImpl::tick() {
         if (nowMs() - s.lastConfig < 10000) return;
         s.lastConfig = nowMs();
         s.phase = "reading the network config";
-        httpJson(s.nam, "GET", QString::fromStdString(s.gateway + "/config"), json(), [life, self](int code, const json& j, const std::string& raw) {
+        // a gateway (…/config) or a static network description (a URL ending in .json, e.g. the testnet's)
+        const bool staticFile = s.gateway.size() > 5 && s.gateway.compare(s.gateway.size() - 5, 5, ".json") == 0;
+        httpJson(s.nam, "GET", QString::fromStdString(staticFile ? s.gateway : s.gateway + "/config"), json(), [life, self](int code, const json& j, const std::string& raw) {
             self([code, j, raw](MorpheusClientImpl* p) {
                 if (code != 200 || !j.is_object() || !j.contains("diamond")) { p->m_s->error = "gateway " + p->m_s->gateway + ": " + (code > 0 ? std::to_string(code) + " " : "") + raw.substr(0, 200); return; }
                 p->m_s->net = j; p->m_s->error.clear();
@@ -256,7 +258,7 @@ void MorpheusClientImpl::tick() {
         set("ETH_NODE_CHAIN_ID", std::to_string(s.net.value("chainId", 0)));
         set("ETH_NODE_USE_SUBSCRIPTIONS", "false"); set("ETH_NODE_POLLING_INTERVAL", "2s"); set("ETH_NODE_MAX_GAS_PRICE_GWEI", "-1");
         set("DIAMOND_CONTRACT_ADDRESS", s.net.value("diamond", "")); set("MOR_TOKEN_ADDRESS", s.net.value("mor", ""));
-        set("BLOCKSCOUT_API_URL", "http://127.0.0.1:9/unused");
+        set("BLOCKSCOUT_API_URL", s.net.value("explorerApi", std::string("http://127.0.0.1:9/unused")));   // wallet history only
         set("ENVIRONMENT", "development");
         set("PROXY_ADDRESS", "127.0.0.1:" + std::to_string(s.proxyPort));
         set("WEB_ADDRESS", "127.0.0.1:" + std::to_string(s.webPort));
@@ -506,7 +508,7 @@ std::string MorpheusClientImpl::setGateway(std::string url) {
     std::lock_guard<std::recursive_mutex> lk(m_mtx);
     if (!m_s) return json{{"ok", false}, {"error", "not ready"}}.dump();
     while (!url.empty() && url.back() == '/') url.pop_back();
-    if (url.rfind("/config") != std::string::npos && url.rfind("/config") == url.size() - 7) url.resize(url.size() - 7);
+    if (url.size() > 7 && url.compare(url.size() - 7, 7, "/config") == 0) url.resize(url.size() - 7);
     if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) return json{{"ok", false}, {"error", "an http(s) URL"}}.dump();
     auto& s = *m_s;
     s.gateway = url; s.net = json(); s.bridgeConfigured = false; s.fundAsked = false; s.lastConfig = 0;

@@ -8,3 +8,4 @@ testbed/bin/
 testbed/delivery/run/
 testbed/delivery/run-up.log
 view/harness/harness.moc
+testbed/rln/rln.json

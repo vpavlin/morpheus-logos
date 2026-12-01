@@ -14,6 +14,8 @@
 #include "mlb_crypto.hpp"
 #include <nlohmann/json.hpp>
 #include <deque>
+#include <memory>
+#include <zlib.h>
 #include <functional>
 #include <map>
 #include <set>
@@ -76,16 +78,19 @@ struct Params {
     size_t maxMessage = 96 * 1024;     // Delivery caps at 150 KiB; the transport base64s our JSON again (×4/3)
     size_t keepSent = 512;             // frames kept per connection for retransmits
     int shards = 1;                    // provider reply topics
+    bool measureCompression = false;   // count what per-connection streaming zlib would make of the data (stats only)
 };
 
 struct Stats {
     uint64_t msgsOut = 0, msgsIn = 0, bytesOut = 0, bytesIn = 0;
     uint64_t framesOut = 0, framesIn = 0, retransmits = 0, nacksOut = 0, badFrames = 0, dupFrames = 0;
     uint64_t connsOpened = 0, connsClosed = 0, staleOpens = 0;
+    uint64_t dataPlainOut = 0, dataSealedOut = 0, dataZlibOut = 0;   // our data frames: plaintext, sealed, zlib-measured
     json toJson() const {
         return {{"msgsOut", msgsOut}, {"msgsIn", msgsIn}, {"bytesOut", bytesOut}, {"bytesIn", bytesIn}, {"framesOut", framesOut},
                 {"framesIn", framesIn}, {"retransmits", retransmits}, {"nacksOut", nacksOut}, {"badFrames", badFrames},
-                {"dupFrames", dupFrames}, {"connsOpened", connsOpened}, {"connsClosed", connsClosed}, {"staleOpens", staleOpens}};
+                {"dupFrames", dupFrames}, {"connsOpened", connsOpened}, {"connsClosed", connsClosed}, {"staleOpens", staleOpens},
+                {"dataPlainOut", dataPlainOut}, {"dataSealedOut", dataSealedOut}, {"dataZlibOut", dataZlibOut}};
     }
 };
 
@@ -235,6 +240,7 @@ private:
         int64_t gapSince = 0, lastNack = 0, lastTx = 0, lastRx = 0, finishedAt = 0;
         uint64_t nackCtr = 0, hiCtr = 0, knownHi = 0;
         bool hasHi = false;
+        std::shared_ptr<z_stream> z;   // measureCompression only
         int openTries = 0; int64_t lastOpen = 0;
         bool hiSent = true, sentData = false, localClosed = false, remoteClosed = false;
     };
@@ -257,6 +263,11 @@ private:
         if (!eph.empty()) f["e"] = eph;
         c.sent[s] = f;
         while (c.sent.size() > m_p.keepSent) c.sent.erase(c.sent.begin());
+        if (kind == 'd') {
+            m_stats.dataPlainOut += plain.size();
+            m_stats.dataSealedOut += plain.size() + 16;
+            if (m_p.measureCompression) m_stats.dataZlibOut += zlibMeasure(c, plain);
+        }
         const bool first = kind == 'd' && !c.sentData;
         if (kind == 'd') c.sentData = true;
         enqueue(txTopic(c), f, first, now);
@@ -413,6 +424,19 @@ private:
     }
     void maybeFinish(Conn& c, int64_t now) {
         if (c.localClosed && c.remoteClosed && !c.finishedAt) { c.finishedAt = now; m_stats.connsClosed++; }
+    }
+    // bytes a per-connection deflate stream (level 6, sync flush per frame) produces for this frame
+    static size_t zlibMeasure(Conn& c, const std::string& plain) {
+        if (!c.z) {
+            c.z = std::shared_ptr<z_stream>(new z_stream{}, [](z_stream* z) { deflateEnd(z); delete z; });
+            if (deflateInit(c.z.get(), 6) != Z_OK) { c.z.reset(); return plain.size(); }
+        }
+        z_stream* z = c.z.get();
+        std::string out(deflateBound(z, plain.size()) + 64, '\0');
+        z->next_in = reinterpret_cast<Bytef*>(const_cast<char*>(plain.data())); z->avail_in = (uInt)plain.size();
+        z->next_out = reinterpret_cast<Bytef*>(&out[0]); z->avail_out = (uInt)out.size();
+        deflate(z, Z_SYNC_FLUSH);
+        return out.size() - z->avail_out;
     }
     static bool hasGap(const Conn& c) { return !c.rxBuf.empty() || (c.hasHi && c.knownHi >= c.nextRx); }
     static std::string decode(const std::string& b) { std::string o; b64dec(b, o); return o; }

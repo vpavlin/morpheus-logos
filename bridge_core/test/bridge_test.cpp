@@ -36,7 +36,7 @@ struct FakePNode : QObject {
                     if (got[s].rfind("ECHO", 0) == 0) return;
                     if (!first) return;
                     for (int i = 0; i < chunks; i++)
-                        QTimer::singleShot(i * ms / chunks, s, [s, i, n = chunks] {
+                        QTimer::singleShot(i * ms / chunks, Qt::PreciseTimer, s, [s, i, n = chunks] {   // coarse timers (>2 s: ±5%) can swap tokens
                             s->write(("tok" + std::to_string(i) + ";").c_str());
                             if (i == n - 1) s->disconnectFromHost();
                         });
@@ -116,6 +116,11 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 5; i++) cs.push_back(std::make_unique<Client>(pr.listen, "REQ" + std::to_string(i)));
         spin(40000, [&] { for (auto& c : cs) if (!c->closed) return false; return true; });
         int ok = 0; for (auto& c : cs) ok += c->got == expectStream(30);
+        if (ok != 5) {
+            for (size_t i = 0; i < cs.size(); i++) std::printf("  client %zu: %zu/%zu bytes, closed=%d\n", i, cs[i]->got.size(), expectStream(30).size(), (int)cs[i]->closed);
+            std::printf("  consumer %s\n  provider %s\n", pr.cons->tunnel().stats().toJson().dump().c_str(), pr.prov->tunnel().stats().toJson().dump().c_str());
+            std::printf("  consumer conns %s\n", pr.cons->tunnel().connsJson().dump().c_str());
+        }
         CHECK(ok == 5, "all 5 streams complete and in order despite loss");
     }
 

@@ -12,10 +12,12 @@
  "nix": {
   "packages": {
    "build": [
-    "openssl"
+    "openssl",
+    "zlib"
    ],
    "runtime": [
-    "openssl"
+    "openssl",
+    "zlib"
    ]
   },
   "external_libraries": [],
