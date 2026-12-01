@@ -2,8 +2,9 @@
 Description=Morpheus testbed: provider bridge (logosctl, public logos.test)
 After=morpheus-pnode.service
 [Service]
-Environment=DELIVERY_LGX=/home/vpavlin/morpheus-live/delivery-lgx/logos-delivery_module-module-lib.lgx
-Environment=BRIDGE_LGX=/home/vpavlin/morpheus-live/bridge-lgx/logos-morpheus_bridge_core-module-lib.lgx
+Environment=DELIVERY_LGX=/home/vpavlin/morpheus-live/official-lgx/delivery_module-0.4.0.lgx
+Environment="EXTRA_LGX=/home/vpavlin/morpheus-live/official-lgx/rln_lez_module-6.3.0.lgx /home/vpavlin/morpheus-live/official-lgx/membership_allocation_client_module-0.3.3.lgx /home/vpavlin/morpheus-live/official-lgx/rln_module-0.20.0.lgx /home/vpavlin/morpheus-live/official-lgx/libp2p_module-1.1.1.lgx"
+Environment=BRIDGE_LGX=%h/morpheus-live/bridge2-lgx/logos-morpheus_bridge_core-module-lib.lgx
 ExecStart=/home/vpavlin/morpheus-logos/testbed/live/pbridge.sh run
 ExecStartPost=/home/vpavlin/morpheus-logos/testbed/live/pbridge.sh configure
 TimeoutStartSec=300

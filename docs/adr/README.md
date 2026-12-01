@@ -11,6 +11,7 @@
 | [0007](0007-replay-defenses.md) | Replay defenses: Store history dropped, timestamped opens, topic binding | accepted |
 | [0008](0008-join-the-topics-you-publish-on.md) | Join the topics you publish on | accepted |
 | [0009](0009-testbed-and-network-policy.md) | A local testbed with no tokens; private network first, public with consent | accepted |
+| [0010](0010-delivery-0-4.md) | Move to delivery_module 0.4 (logos-delivery v0.41) | accepted |
 
 Format: context, decision, consequences, evidence. Numbers in "evidence" come from `testbed/delivery/bench.sh` and
 `bridge_core/test/run-tests.sh`.

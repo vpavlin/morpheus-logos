@@ -46,6 +46,7 @@ case ${1:-} in
     provider=$(python3 -c "import json; print(json.load(open('$dep'))['provider']['address'].lower())")
     for s in p c; do
       ctl $s daemon start --detach >/dev/null
+      for x in ${EXTRA_LGX:-}; do ctl $s install "$x" -y >/dev/null; done   # e.g. delivery 0.4's RLN chain
       ctl $s install "$DELIVERY_LGX" -y >/dev/null
       ctl $s install "$BRIDGE_LGX" -y >/dev/null
       ctl $s module load morpheus_bridge_core >/dev/null

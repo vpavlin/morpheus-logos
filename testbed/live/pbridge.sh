@@ -13,6 +13,7 @@ case $1 in
   run) exec "$LOGOSCTL" daemon start ;;
   configure)
     for i in $(seq 1 60); do ctl status >/dev/null 2>&1 && break; sleep 2; done
+    for x in ${EXTRA_LGX:-}; do ctl install "$x" -y >/dev/null; done   # delivery 0.4's RLN chain (+ libp2p)
     ctl install "${DELIVERY_LGX:?}" -y >/dev/null
     ctl install "${BRIDGE_LGX:?}" -y >/dev/null
     ctl module load morpheus_bridge_core >/dev/null

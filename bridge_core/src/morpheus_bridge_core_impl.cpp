@@ -15,7 +15,7 @@
 using mlb::json;
 using DT = loam::delivery::DeliveryTransport<LogosMap>;
 
-static const char* kVersion = "0.1.0";
+static const char* kVersion = "0.2.0";
 
 // Config (configure(), persisted as <data>/config.json; MORPHEUS_BRIDGE_CONFIG = JSON text or @file overrides at start):
 // {
@@ -206,8 +206,13 @@ void MorpheusBridgeCoreImpl::startTransport() {
     ops.start = [this, res](DT::Cb cb) { modules().delivery_module.startAsync(res(cb)); };
     ops.stop = [this, res](DT::Cb cb) { modules().delivery_module.stopAsync(res(cb)); };
     ops.subscribe = [this, res](const std::string& t, DT::Cb cb) { modules().delivery_module.subscribeAsync(t, res(cb)); };
+    // delivery_module 0.4: send takes raw bytes. The transport hands us its payload form (an array of byte values,
+    // or a string): pass those bytes on unchanged, so the wire stays what both bridges decode.
     ops.sendRaw = [this, res](const std::string& t, const LogosMap& p, DT::Cb cb) {
-        modules().delivery_module.sendAsync(t, p, [res, cb](StdLogosResult r) {
+        std::vector<uint8_t> bytes;
+        if (p.is_array()) { bytes.reserve(p.size()); for (auto& v : p) bytes.push_back((uint8_t)v.get<unsigned>()); }
+        else if (p.is_string()) { const std::string str = p.get<std::string>(); bytes.assign(str.begin(), str.end()); }
+        modules().delivery_module.sendAsync(t, bytes, [res, cb](StdLogosResult r) {
             if (!r.success) mlbLog("send failed: " + r.error);
             res(cb)(r);
         });
