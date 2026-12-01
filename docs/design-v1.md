@@ -188,3 +188,16 @@ joined send topics, Store history dropped, timestamped opens, open-retry backoff
 
 The answers were slow because the local Ollama shared a loaded machine: ~1 provider message per second of
 streaming holds. Tests: 58 engine checks + 10 Qt integration checks (`bridge_core/test/run-tests.sh`).
+
+### First real user (2026-12-01)
+
+Václav's own Basecamp, installed from the LAN repo: the "Morpheus over Logos" app pulled `morpheus_client` and
+`morpheus_bridge_core` 0.2.0 (`delivery_module` 0.4.0 and the RLN chain came from Logos Official). His wallet was
+funded by the testbed faucet; AI Gateway, pointed at the client's local OpenAI-compatible API, got a session
+opened on the test chain and a **streamed** answer from the provider on atlas, over the public logos.test
+network.
+
+Found on the way:
+- Basecamp sandboxes `ui_qml` views: no network access. The view's chat goes through the core
+  (`chatStart` / `chatJob`).
+- atlas's firewall put the mesh interface in its default zone. The gateway port is open to the mesh range only.
