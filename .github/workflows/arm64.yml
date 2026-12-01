@@ -34,7 +34,7 @@ jobs:
           set -u -o pipefail
           mkdir -p out logs
           ok=1
-          for m in morpheus_bridge_core:bridge_core morpheus_client:client_core; do
+          for m in morpheus_bridge_core:bridge_core morpheus_client:client_core morpheus:view; do
             name=${m%%:*}; dir=${m#*:}
             if (cd "$dir" && nix build --accept-flake-config .#lgx-portable -o "$GITHUB_WORKSPACE/res-$name") > "logs/$name.log" 2>&1; then
               cp -L res-$name/*.lgx "out/$name-linux-arm64.lgx"; echo "$name OK"

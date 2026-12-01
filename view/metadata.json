@@ -1,0 +1,18 @@
+{
+  "name": "morpheus",
+  "display_name": "Morpheus over Logos",
+  "version": "0.1.0",
+  "type": "ui_qml",
+  "category": "productivity",
+  "description": "Decentralised AI inference from the Morpheus network, carried over Logos Delivery: Morpheus's consumer node runs in Basecamp with your own wallet, and prompts and answers travel sealed to the provider. Shows the wallet, network and session, offers a small chat, and gives the OpenAI-compatible URL for AI Gateway. A view over morpheus_client.",
+  "view": "Main.qml",
+  "icon": "icon.png",
+  "dependencies": [
+    "morpheus_client"
+  ],
+  "nix": {
+    "packages": { "build": [], "runtime": [] },
+    "external_libraries": [],
+    "cmake": { "find_packages": [], "extra_sources": [], "extra_include_dirs": [], "extra_link_libraries": [] }
+  }
+}
