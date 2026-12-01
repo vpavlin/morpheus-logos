@@ -47,26 +47,29 @@ Item {
     function stepColor(b) { return b ? Theme.palette.primary : Theme.palette.textTertiary; }
     function balanceOk() { return st && st.balances && parseFloat(st.balances.mor) > 0; }
 
+    // Views can't make network requests in Basecamp: the core sends the chat and we poll its job
+    property string jobId: ""
     function send() {
         var text = input.text.trim();
         if (!text || root.asking || !st) return;
         var msgs = root.chat.slice(); msgs.push({ role: "user", content: text });
         root.chat = msgs; input.text = ""; root.asking = true; root.chatError = "";
-        var xhr = new XMLHttpRequest();
-        xhr.open("POST", st.openai + "/chat/completions");
-        xhr.setRequestHeader("Content-Type", "application/json");
-        xhr.timeout = 600000;
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState !== XMLHttpRequest.DONE) return;
-            root.asking = false;
-            var v = null; try { v = JSON.parse(xhr.responseText); } catch (e) {}
-            if (xhr.status === 200 && v && v.choices && v.choices.length) {
-                var m = root.chat.slice(); m.push({ role: "assistant", content: v.choices[0].message.content || "" }); root.chat = m;
-            } else {
-                root.chatError = (v && v.error && v.error.message) ? v.error.message : ("no answer (HTTP " + xhr.status + ")");
-            }
-        };
-        xhr.send(JSON.stringify({ model: (st.network && st.network.model) || "", messages: msgs }));
+        var req = JSON.stringify({ model: (st.network && st.network.model) || "", messages: msgs });
+        callCore("chatStart", [req], function (r) {
+            var v = parse(r);
+            if (!v || !v.ok) { root.asking = false; root.chatError = v && v.error ? v.error : "morpheus_client didn't take the request"; return; }
+            root.jobId = v.jobId; poll.start();
+        });
+    }
+    Timer {
+        id: poll; interval: 1000; repeat: true
+        onTriggered: root.callCore("chatJob", [root.jobId], function (r) {
+            var v = root.parse(r);
+            if (!v || v.state === "running") return;
+            poll.stop(); root.asking = false;
+            if (v.state === "done") { var m = root.chat.slice(); m.push({ role: "assistant", content: v.answer }); root.chat = m; }
+            else root.chatError = v.error || "no answer";
+        })
     }
     function copy(s) { clip.text = s; clip.selectAll(); clip.copy(); root.copied = s; copiedTimer.restart(); }
     TextEdit { id: clip; visible: false }

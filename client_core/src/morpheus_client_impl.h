@@ -34,6 +34,10 @@ public:
     std::string closeSession();
     // Stop or start the consumer node
     std::string setRunning(std::string on);
+    // Start a chat completion through the local API (for views, which can't make HTTP requests); returns {jobId}
+    std::string chatStart(std::string requestJson);
+    // A chat job: {state: running|done|error, answer, error}
+    std::string chatJob(std::string jobId);
 
 protected:
     void onContextReady() override;

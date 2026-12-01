@@ -1,7 +1,7 @@
 {
   "name": "morpheus",
   "display_name": "Morpheus over Logos",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "ui_qml",
   "category": "productivity",
   "description": "Decentralised AI inference from the Morpheus network, carried over Logos Delivery: Morpheus's consumer node runs in Basecamp with your own wallet, and prompts and answers travel sealed to the provider. Shows the wallet, network and session, offers a small chat, and gives the OpenAI-compatible URL for AI Gateway. A view over morpheus_client.",

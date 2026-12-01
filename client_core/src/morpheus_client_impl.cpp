@@ -21,11 +21,12 @@
 #include <cstdlib>
 #include <dlfcn.h>
 #include <filesystem>
+#include <map>
 #include <fstream>
 #include <sys/stat.h>
 
 using json = nlohmann::json;
-static const char* kVersion = "0.1.1";
+static const char* kVersion = "0.1.2";
 // The testbed on the office mesh (atlas): config, filtered chain RPC, faucet. MORPHEUS_GATEWAY or setGateway() override.
 static const char* kDefaultGateway = "http://[fdb0:9afc:a5ef:1b53:ddb5:f076:5ba1:6aad]:8547";
 static const int kDefaultApiPort = 8790;
@@ -67,6 +68,8 @@ struct MorpheusClientImpl::State {
     std::vector<std::function<void(const std::string& err)>> waitingForSession;
     QTcpServer* api = nullptr; quint16 apiPort = 0;
     uint64_t chats = 0, sessionsOpened = 0;
+    struct ChatJob { std::string state = "running", answer, error; int64_t at = 0; };
+    std::map<std::string, ChatJob> chatJobs;
     // the consumer bridge: ready = listening, the relay mesh up, the provider's key learned
     bool bridgeReady = false; std::string bridgeState; int64_t lastBridgePoll = 0;
     struct Waiter { int64_t deadline; std::function<void(const std::string&)> done; };
@@ -549,4 +552,54 @@ std::string MorpheusClientImpl::setRunning(std::string on) {
     if (!s.wantRunning && s.node) { QProcess* n = s.node; s.node = nullptr; n->terminate(); QObject::connect(n, &QProcess::finished, n, &QObject::deleteLater); s.sessionId.clear(); s.sessionEnds = 0; }
     writePrivate(s.dataDir + "/client.json", json{{"gateway", s.gateway}, {"running", s.wantRunning}}.dump());
     return json{{"ok", true}, {"running", s.wantRunning}}.dump();
+}
+
+// ── chat for views ──────────────────────────────────────────────────────────────────────────────
+// Basecamp views can't make network requests, so the view hands the request to us and polls chatJob().
+// We send it to our own OpenAI-compatible API, so it takes exactly the path AI Gateway's requests take.
+std::string MorpheusClientImpl::chatStart(std::string requestJson) {
+    std::lock_guard<std::recursive_mutex> lk(m_mtx);
+    if (!m_s || !m_s->nam || !m_s->apiPort) return json{{"ok", false}, {"error", "not ready yet"}}.dump();
+    json req = json::parse(requestJson, nullptr, false);
+    if (!req.is_object() || !req.contains("messages")) return json{{"ok", false}, {"error", "a request needs messages"}}.dump();
+    req["stream"] = false;
+    auto& s = *m_s;
+    for (auto it = s.chatJobs.begin(); it != s.chatJobs.end();) { if (nowMs() - it->second.at > 3600000) it = s.chatJobs.erase(it); else ++it; }
+    const std::string id = mlb::toHex(mlb::randomBytes(8));
+    s.chatJobs[id].at = nowMs();
+    auto life = m_life;
+    QNetworkRequest rq{QUrl(QString::fromStdString("http://127.0.0.1:" + std::to_string(s.apiPort) + "/v1/chat/completions"))};
+    rq.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    rq.setTransferTimeout(900000);
+    QNetworkReply* r = s.nam->post(rq, QByteArray::fromStdString(req.dump()));
+    QObject::connect(r, &QNetworkReply::finished, r, [r, life, id] {
+        const int code = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const std::string raw = r->readAll().toStdString();
+        const std::string netErr = r->error() != QNetworkReply::NoError ? r->errorString().toStdString() : std::string();
+        r->deleteLater();
+        MorpheusClientImpl* p = nullptr;
+        { std::lock_guard<std::mutex> g(life->mu); p = life->self; }
+        if (!p) return;
+        std::lock_guard<std::recursive_mutex> lk2(p->m_mtx);
+        auto it = p->m_s->chatJobs.find(id);
+        if (it == p->m_s->chatJobs.end()) return;
+        json j = json::parse(raw, nullptr, false);
+        if (code == 200 && j.is_object() && j.contains("choices") && !j["choices"].empty()) {
+            it->second.state = "done";
+            it->second.answer = j["choices"][0]["message"].value("content", "");
+        } else {
+            it->second.state = "error";
+            it->second.error = j.is_object() && j.contains("error") ? (j["error"].is_object() ? j["error"].value("message", raw) : j["error"].dump())
+                                                                    : (netErr.empty() ? raw.substr(0, 300) : netErr);
+        }
+    });
+    return json{{"ok", true}, {"jobId", id}}.dump();
+}
+
+std::string MorpheusClientImpl::chatJob(std::string jobId) {
+    std::lock_guard<std::recursive_mutex> lk(m_mtx);
+    if (!m_s) return json{{"state", "error"}, {"error", "not ready"}}.dump();
+    auto it = m_s->chatJobs.find(jobId);
+    if (it == m_s->chatJobs.end()) return json{{"state", "error"}, {"error", "unknown job"}}.dump();
+    return json{{"state", it->second.state}, {"answer", it->second.answer}, {"error", it->second.error}}.dump();
 }
