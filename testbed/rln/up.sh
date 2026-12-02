@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# up.sh start|stop|status-json SESSION — the RLN bench rig on atlas: fake model, provider #2 node (:3336, API :8084),
+# up.sh start|stop|status-json SESSION — the RLN bench rig: fake model, provider #2 node (:3336, API :8084),
 # 8 bench consumer nodes (APIs :8090-8097, one wallet each), and two logosctl bridge sessions (~/morpheus-live/rln/{p,c}) on
 # the public logos.test network (delivery 0.4 + RLN chain from Logos Official), compression measurement on.
 #   BATCH_MS (1000) sets the provider's batch cadence.
@@ -18,7 +18,7 @@ case ${1:-} in
     [ -n "$(pidof_port 3336)" ] || (NODE_KEY=$(j "['provider']['key']") PROXY_ADDR=127.0.0.1:3336 WEB_ADDR=127.0.0.1:8084 MODEL_ID=$(j "['modelId']") \
       LLM_URL=http://127.0.0.1:11500/v1/chat/completions MODEL_NAME=fake-40tps NODE_DIR=provider2 LOG_LEVEL=warn \
       setsid "$loc"/run-node.sh provider > /tmp/rln-pnode.log 2>&1 < /dev/null &)
-    # one consumer node per bench user (Morpheus allows one open session per user and bid): APIs on :8090..8097
+    # one consumer node per bench user (a second session from one wallet failed here with SessionDuplicateApproval; cause not traced): APIs on :8090..8097
     for i in $(seq 0 7); do
       [ -n "$(pidof_port $((8090+i)))" ] || (NODE_KEY=$(j "['consumers'][$i]['key']") PROXY_ADDR=127.0.0.1:$((3340+i)) WEB_ADDR=127.0.0.1:$((8090+i)) NODE_DIR=consumer-b$i LOG_LEVEL=warn \
         setsid "$loc"/run-node.sh consumer > /tmp/rln-cnode-$i.log 2>&1 < /dev/null &)

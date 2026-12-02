@@ -4,7 +4,7 @@ After=morpheus-chain.service
 BindsTo=morpheus-chain.service
 [Service]
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-ExecStart=/home/vpavlin/morpheus-logos/testbed/local/run-node.sh provider
+ExecStart=%h/morpheus-logos/testbed/local/run-node.sh provider
 MemoryMax=2G
 Restart=always
 RestartSec=5

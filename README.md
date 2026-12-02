@@ -6,9 +6,10 @@ direct TCP:
 
 - **Private by construction:** every connection is sealed end to end (X25519 + ChaCha20-Poly1305) to the
   provider's bridge, so relays see nothing, whatever the provider's own prompt encryption.
-- **No public IP needed:** providers behind NAT can serve; consumers' IPs never reach providers.
-- **RLN-sized:** a provider's replies to all its users go out as one message per second (ADR 0003), a consumer
-  sends ~3 messages per chat turn.
+- **No open port needed:** provider and consumer don't connect to each other directly; both only reach the Delivery
+  network.
+- **Batched for RLN:** a provider's replies go out in one message per second until a batch fills it, about two fast
+  streams today; a consumer sends ~3 messages per chat turn ([measurements](docs/rln-measurements.md)).
 - **No Morpheus changes:** the bridges tunnel bytes; MOR-RPC's signatures still authenticate the provider.
 - **Discovery:** providers announce a bridge certificate signed with their on-chain key; consumers need only the
   provider's address.
@@ -30,6 +31,8 @@ a private Delivery network and on the public logos.test network (RLN off). Not y
 | `docs/design-v1.md` | the design, the RLN analysis and the measurements |
 | `docs/adr/` | decisions |
 | `docs/bridge-module.md` | module reference: methods, configuration, operating a provider |
+| `docs/rln-measurements.md` | RLN and bandwidth cost, measured |
+| `client_core/`, `view/` | `morpheus_client` (the consumer in Basecamp) and the "Morpheus over Logos" app |
 | `docs/testing.md` | how to test, from unit tests to the public network |
 
 ## Build

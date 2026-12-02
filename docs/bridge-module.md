@@ -72,4 +72,4 @@ replay of a recent announcement, or the answer to its query: usually a few secon
 ## RLN budget
 
 Consumer: ~3 messages per chat turn + 1 query until a key is known. Provider: `600000 / batchMs` messages per
-10 minutes while busy (whatever the number of users), ~2 for announcements. See ADR 0003.
+10 minutes while busy (until a batch fills a message: about two fast streams, see `rln-measurements.md`), ~2 for announcements. See ADR 0003.

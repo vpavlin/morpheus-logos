@@ -29,9 +29,9 @@ A Basecamp core module (universal, Basecamp 0.3.2, builder 0.3.3) that makes Bas
 
 Environment (for headless runs): `MORPHEUS_GATEWAY`, `MORPHEUS_CLIENT_DATA`, `MORPHEUS_CLIENT_PORT`.
 
-## The testbed gateway (atlas, office mesh)
+## The testbed gateway
 
-`http://[fdb0:9afc:a5ef:1b53:ddb5:f076:5ba1:6aad]:8547` (the default). It runs `testbed/live/`: a local chain with
+On a private network, not reachable from the internet; set yours with `setGateway(url)`. It runs `testbed/live/`: a local chain with
 Morpheus's contracts (**not Base**; chain id 31337), the provider node with Ollama, the provider bridge on the
 public logos.test network, and `gateway.cjs`:
 - `/config`: the network description;

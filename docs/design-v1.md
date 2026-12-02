@@ -1,5 +1,9 @@
 # Morpheus over Logos Delivery, V1: carry the traffic, not just the control plane
 
+> **Corrected 2026-12-02:** the estimates below say a provider's message count is flat whatever its number of users.
+> Measured, that holds only until a batch fills a message, about two fast streams. Current numbers:
+> [`rln-measurements.md`](rln-measurements.md).
+
 > The decisions made while building this are in [`docs/adr/`](adr/README.md); the module reference is
 > [`bridge-module.md`](bridge-module.md), the test guide [`testing.md`](testing.md).
 
@@ -168,7 +172,7 @@ start. `NET=public N=3 bench.sh`:
     echo.
   - After that, zero retransmits.
 - **The answers were slower than on the private run:** the long one took 62 s.
-  - The cause was the machine, not Delivery: atlas was at load 8, and a direct Ollama request for the same prompt
+  - The cause was the machine, not Delivery: the test machine was at load 8, and a direct Ollama request for the same prompt
     timed out at 120 s.
   - The provider still sent ~1 message per second of streaming.
 
@@ -194,10 +198,11 @@ streaming holds. Tests: 58 engine checks + 10 Qt integration checks (`bridge_cor
 Václav's own Basecamp, installed from the LAN repo: the "Morpheus over Logos" app pulled `morpheus_client` and
 `morpheus_bridge_core` 0.2.0 (`delivery_module` 0.4.0 and the RLN chain came from Logos Official). His wallet was
 funded by the testbed faucet; AI Gateway, pointed at the client's local OpenAI-compatible API, got a session
-opened on the test chain and a **streamed** answer from the provider on atlas, over the public logos.test
+opened on the test chain and a **streamed** answer from the test provider, over the public logos.test
 network.
 
 Found on the way:
 - Basecamp sandboxes `ui_qml` views: no network access. The view's chat goes through the core
   (`chatStart` / `chatJob`).
-- atlas's firewall put the mesh interface in its default zone. The gateway port is open to the mesh range only.
+- The test machine's firewall blocked the testbed gateway's port for other machines until it was opened to the
+  private network's range.

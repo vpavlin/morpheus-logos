@@ -1,9 +1,9 @@
 [Unit]
-Description=Morpheus testbed: mesh gateway (config, filtered RPC, faucet) on [fdb0:9afc:a5ef:1b53:ddb5:f076:5ba1:6aad]:8547
+Description=Morpheus testbed: mesh gateway (config, filtered RPC, faucet) on [LISTEN_ADDRESS]:8547
 After=morpheus-chain.service
 [Service]
-Environment=LISTEN_HOST=fdb0:9afc:a5ef:1b53:ddb5:f076:5ba1:6aad
-ExecStart=/usr/bin/env node /home/vpavlin/morpheus-logos/testbed/live/gateway.cjs
+Environment=LISTEN_HOST=LISTEN_ADDRESS
+ExecStart=/usr/bin/env node %h/morpheus-logos/testbed/live/gateway.cjs
 MemoryMax=512M
 Restart=always
 RestartSec=5

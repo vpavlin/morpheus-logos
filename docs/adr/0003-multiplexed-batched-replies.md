@@ -19,8 +19,10 @@ second makes a provider's cost grow with its users.
 
 ## Consequences
 
-- A busy provider costs `600 000 / batchMs` messages per 10 minutes, **whatever its number of users** (600 at
-  1 s, 300 at 2 s). That's 3-6× today's cap: providers need a service-tier membership (an ask to Logos).
+- A busy provider costs `600 000 / batchMs` messages per 10 minutes (600 at 1 s, 300 at 2 s) **as long as a batch
+  fits one message (96 KiB)**. Beyond that the cost grows with the bytes: about two 40-tokens/s streams at `batchMs`
+  1000 (measured 2026-12-01, see `../rln-measurements.md`, which also describes a packing bug). Providers need a
+  higher RLN tier than 100.
 - A consumer costs ~3 messages per chat turn: inside the cap.
 - Consumers receive (and discard, encrypted) other clients' frames on their reply shard: bandwidth for an
   anonymity set. Shards bound it.
